@@ -1,0 +1,3251 @@
+'use strict';
+
+/* =========================================================
+ * Mis Gastos: PWA de gestión de gastos personales
+ * Datos guardados en localStorage (solo en el dispositivo).
+ * Importes en céntimos (enteros) para evitar errores de redondeo.
+ * ========================================================= */
+
+const STORAGE_KEY = 'gastos-app-v1';
+
+/* Perfiles: cada uno con sus propios datos. Jorge conserva la clave original (los datos ya existentes). */
+const PROFILES = [
+  { id: 'jorge', name: 'Jorge', key: STORAGE_KEY },
+  { id: 'ana', name: 'Ana', key: STORAGE_KEY + '-ana' },
+];
+let profile = null; // nadie ha entrado todavía: la app arranca bloqueada
+
+const CATEGORIES = {
+  expense: [
+    { id: 'comida', name: 'Comida', icon: '🍽️', color: '#ff9500' },
+    { id: 'super', name: 'Súper', icon: '🛒', color: '#34c759' },
+    { id: 'transporte', name: 'Transporte', icon: '🚗', color: '#007aff' },
+    { id: 'casa', name: 'Casa', icon: '🏠', color: '#af52de' },
+    { id: 'facturas', name: 'Facturas', icon: '💡', color: '#ffcc00' },
+    { id: 'ocio', name: 'Ocio', icon: '🎉', color: '#ff2d55' },
+    { id: 'salud', name: 'Salud', icon: '💊', color: '#5ac8fa' },
+    { id: 'ropa', name: 'Ropa', icon: '👕', color: '#a2845e' },
+    { id: 'viajes', name: 'Viajes', icon: '✈️', color: '#5856d6' },
+    { id: 'otros', name: 'Otros', icon: '📦', color: '#8e8e93' },
+  ],
+  income: [
+    { id: 'nomina', name: 'Nómina', icon: '💼', color: '#34c759' },
+    { id: 'extra', name: 'Extra', icon: '💰', color: '#30b0c7' },
+    { id: 'inversiones', name: 'Inversiones', icon: '📊', color: '#5856d6' },
+    { id: 'otros-ing', name: 'Otros', icon: '📥', color: '#8e8e93' },
+  ],
+};
+const ALL_CATS = [...CATEGORIES.expense, ...CATEGORIES.income];
+const catById = (id) =>
+  ALL_CATS.find((c) => c.id === id) || { id, name: id, icon: '❔', color: '#8e8e93' };
+
+const ASSETS = {
+  stock: { name: 'Acciones', icon: '📈', color: '#007aff' },
+  etf: { name: 'ETF', icon: '🧺', color: '#30b0c7' },
+  crypto: { name: 'Cripto', icon: '🪙', color: '#ff9500' },
+  other: { name: 'Otros', icon: '💼', color: '#8e8e93' },
+};
+
+/** Logo de una acción o ETF a partir de su ticker (servicio gratuito, sin clave). */
+const tickerLogo = (symbol) =>
+  `https://financialmodelingprep.com/image-stock/${encodeURIComponent(symbol)}.png`;
+
+/** Icono de una inversión: el logo si existe; si no carga (o no hay), el emoji del tipo. */
+function assetIcon(o, cls = 'cat-icon') {
+  const a = ASSETS[o.asset] || ASSETS.other;
+  const box = el('span', { class: `${cls} asset-icon`, style: `background:${a.color}26` }, a.icon);
+  const logo = o.logo || listLogo(o);
+  if (logo) {
+    // El logo solo se muestra si llega a cargar; mientras tanto (o si falla) se ve el emoji
+    const img = el('img', { src: logo, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer', decoding: 'async' });
+    img.addEventListener('load', () => img.classList.add('loaded'));
+    img.addEventListener('error', () => img.remove());
+    box.append(img);
+  }
+  return box;
+}
+
+/** Para inversiones guardadas sin logo: lo busca en la lista incluida por nombre o ticker. */
+function listLogo(o) {
+  if ((o.asset !== 'stock' && o.asset !== 'etf') || !o.name) return '';
+  const f = fold(o.name.trim());
+  const hit = MARKET_LIST[o.asset].find(([sym, name]) => fold(name) === f || fold(sym) === f || sym === o.symbol);
+  return hit ? tickerLogo(hit[0]) : '';
+}
+
+/** fetch con tiempo máximo: si el servicio no responde, la app sigue funcionando. */
+function fetchWithTimeout(url, { signal, timeout = 8000 } = {}) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), timeout);
+  if (signal) signal.addEventListener('abort', () => ctl.abort());
+  return fetch(url, { signal: ctl.signal }).finally(() => clearTimeout(timer));
+}
+
+const EXCHANGES = {
+  MC: 'Madrid', DE: 'Alemania', PA: 'París', AS: 'Ámsterdam', MI: 'Milán', SW: 'Suiza', L: 'Londres',
+};
+const exchangeOf = (symbol) => {
+  const m = /\.([A-Z]+)$/.exec(symbol || '');
+  return m ? EXCHANGES[m[1]] || m[1] : 'EE. UU.';
+};
+
+/* ---------- Utilidades ---------- */
+const $ = (sel) => document.querySelector(sel);
+const $$ = (sel) => [...document.querySelectorAll(sel)];
+
+/** Crea un elemento DOM. El texto se añade siempre como texto (sin riesgo de inyección HTML). */
+function el(tag, attrs = {}, ...children) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v == null || v === false) continue;
+    if (k === 'class') e.className = v;
+    else if (k === 'style') e.style.cssText = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else e.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of children.flat()) {
+    if (c == null || c === false) continue;
+    e.append(c instanceof Node ? c : String(c));
+  }
+  return e;
+}
+
+/* ---------- Diálogos con el estilo de la app (sustituyen a alert/confirm del navegador) ---------- */
+function showDialog({ title = '', message = '', buttons }) {
+  return new Promise((resolve) => {
+    const prevFocus = document.activeElement;
+    const primary = buttons.find((b) => b.primary) || buttons[buttons.length - 1];
+    const cancelBtn = buttons.find((b) => b.cancel) || primary;
+    const box = el('div', { class: 'dialog-backdrop' },
+      el('div', {
+        class: 'dialog', role: 'alertdialog', 'aria-modal': 'true',
+        'aria-labelledby': title ? 'dlgTitle' : null, 'aria-describedby': message ? 'dlgMsg' : null,
+      },
+        el('div', { class: 'dialog-text' },
+          title ? el('h3', { id: 'dlgTitle' }, title) : null,
+          message ? el('p', { id: 'dlgMsg' }, message) : null),
+        el('div', { class: 'dialog-actions' + (buttons.length > 2 ? ' stacked' : '') },
+          buttons.map((b) => el('button', {
+            type: 'button',
+            class: ['dialog-btn', b.primary && 'primary', b.danger && 'danger'].filter(Boolean).join(' '),
+            onclick: () => close(b.value),
+          }, b.label)))));
+    function onKey(e) {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(cancelBtn.value); }
+      else if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); close(primary.value); }
+    }
+    function close(value) {
+      document.removeEventListener('keydown', onKey, true);
+      box.remove();
+      if (prevFocus && prevFocus.focus) prevFocus.focus();
+      resolve(value);
+    }
+    document.addEventListener('keydown', onKey, true);
+    document.body.append(box);
+    box.querySelector('.dialog-btn.primary').focus();
+  });
+}
+/** Aviso con un solo botón. */
+const appAlert = (message, title = '') =>
+  showDialog({ title, message, buttons: [{ label: 'Aceptar', value: undefined, primary: true }] });
+/** Pregunta Sí/No: devuelve una promesa con true o false. */
+const appConfirm = (message, { title = '', ok = 'Aceptar', cancel = 'Cancelar', danger = false } = {}) =>
+  showDialog({
+    title, message,
+    buttons: [{ label: cancel, value: false, cancel: true }, { label: ok, value: true, primary: true, danger }],
+  });
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+function svg(tag, attrs = {}, text) {
+  const e = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) if (v != null) e.setAttribute(k, v);
+  if (text != null) e.textContent = text;
+  return e;
+}
+
+function uid() {
+  if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+  return Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+}
+
+const pad = (n) => String(n).padStart(2, '0');
+const dateToStr = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const todayStr = () => dateToStr(new Date());
+const strToDate = (s) => {
+  const [y, m, d] = s.split('-').map(Number);
+  return new Date(y, m - 1, d || 1);
+};
+const capitalize = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+
+function shiftMonth(ym, delta) {
+  const d = strToDate(ym + '-01');
+  d.setMonth(d.getMonth() + delta);
+  return dateToStr(d).slice(0, 7);
+}
+const MONTHS_SHORT = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+const monthName = (ym) =>
+  capitalize(strToDate(ym + '-01').toLocaleDateString('es-ES', { month: 'long' }));
+const monthLabel = (ym) => `${monthName(ym)} ${ym.slice(0, 4)}`;
+function daysInMonth(ym) {
+  const d = strToDate(ym + '-01');
+  return new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+}
+function dayLabel(ds) {
+  const today = todayStr();
+  const yesterday = dateToStr(new Date(Date.now() - 86400000));
+  if (ds === today) return 'Hoy';
+  if (ds === yesterday) return 'Ayer';
+  return capitalize(
+    strToDate(ds).toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long' })
+  );
+}
+const shortDate = (ds) =>
+  strToDate(ds).toLocaleDateString('es-ES', { day: 'numeric', month: 'short', year: 'numeric' });
+
+function fmt(cents) {
+  return new Intl.NumberFormat('es-ES', {
+    style: 'currency',
+    currency: state.settings.currency || 'EUR',
+    useGrouping: 'always', // 1.245,61 € (por defecto es-ES no separa los miles con 4 cifras)
+  }).format(cents / 100);
+}
+/** Importe con signo explícito: +12,00 € / −12,00 € */
+const fmtSigned = (cents) => (cents > 0 ? '+' : cents < 0 ? '−' : '') + fmt(Math.abs(cents));
+/** Para ejes de gráficos: 1,5k / 800 */
+function fmtCompact(cents) {
+  const v = cents / 100;
+  if (Math.abs(v) >= 1000) {
+    return (v / 1000).toLocaleString('es-ES', { maximumFractionDigits: 1 }) + 'k';
+  }
+  return v.toLocaleString('es-ES', { maximumFractionDigits: 0 });
+}
+
+/** Convierte "12,50", "12.5", "1.234,56" o "1234" a céntimos. Devuelve NaN si no es válido. */
+function parseAmount(input) {
+  let s = String(input).trim().replace(/[\s€$£]/g, '');
+  if (!s) return NaN;
+  if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+  if (!/^\d+(\.\d{1,2})?$/.test(s)) return NaN;
+  return Math.round(parseFloat(s) * 100);
+}
+const centsToInput = (c) => (c / 100).toFixed(2).replace('.', ',');
+
+/* Cantidades de inversión: admiten hasta 8 decimales (p. ej. 0,00125 BTC) */
+const round8 = (x) => Math.round(x * 1e8) / 1e8;
+function parseQty(input) {
+  let s = String(input).trim().replace(/\s/g, '');
+  if (!s) return NaN;
+  if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+  if (!/^\d+(\.\d{1,8})?$/.test(s)) return NaN;
+  return round8(parseFloat(s));
+}
+const fmtQty = (q) => q.toLocaleString('es-ES', { maximumFractionDigits: 8 });
+/** Cantidad aproximada con 4 cifras significativas: 0,8333 / 0,000625 / 12,35 */
+const fmtApproxQty = (q) => q.toLocaleString('es-ES', { maximumSignificantDigits: 4 });
+const qtyToInput = (q) => String(round8(q)).replace('.', ',');
+
+const pctStr = (x) => (x * 100).toFixed(1).replace('.', ',').replace(/,0$/, '') + ' %';
+
+/* ---------- Persistencia ---------- */
+function defaultState() {
+  return { version: 3, transactions: [], investments: [], recurring: [], settings: { currency: 'EUR', budget: 0 } };
+}
+
+const isDate = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
+const isMonth = (s) => typeof s === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(s);
+const RULE_KINDS = ['expense', 'income', 'investment'];
+
+/** Valida y limpia los datos (de localStorage o de una copia importada). Lanza error si no son válidos. */
+function normalize(data) {
+  if (!data || typeof data !== 'object' || !Array.isArray(data.transactions)) {
+    throw new Error('El archivo no tiene un formato válido.');
+  }
+  const s = defaultState();
+  const st = data.settings || {};
+  if (typeof st.currency === 'string' && /^[A-Z]{3}$/.test(st.currency)) s.settings.currency = st.currency;
+  if (Number.isInteger(st.budget) && st.budget >= 0) s.settings.budget = st.budget;
+
+  s.transactions = data.transactions
+    .filter(
+      (t) =>
+        t &&
+        (t.type === 'expense' || t.type === 'income') &&
+        Number.isInteger(t.amount) &&
+        // Solo los resultados de ventas de inversiones pueden ser negativos (pérdidas)
+        (t.amount > 0 || (t.type === 'income' && t.investmentId && t.amount !== 0)) &&
+        isDate(t.date)
+    )
+    .map((t) => ({
+      id: String(t.id || uid()),
+      type: t.type,
+      amount: t.amount,
+      category: String(t.category || (t.type === 'income' ? 'otros-ing' : 'otros')),
+      date: t.date,
+      note: String(t.note || '').slice(0, 120),
+      createdAt: Number(t.createdAt) || Date.now(),
+      investmentId: t.investmentId ? String(t.investmentId) : undefined,
+      recurringId: t.recurringId ? String(t.recurringId) : undefined,
+      sharedId: t.sharedId ? String(t.sharedId) : undefined,
+    }));
+
+  s.investments = (Array.isArray(data.investments) ? data.investments : [])
+    .filter(
+      (o) =>
+        o &&
+        isDate(o.date) &&
+        Number.isInteger(o.price) &&
+        o.price >= 0 &&
+        o.asset in ASSETS &&
+        typeof o.name === 'string' &&
+        o.name.trim() &&
+        ((o.op === 'buy' && Number.isFinite(o.qty) && o.qty > 0) ||
+          (o.op === 'sell' &&
+            Array.isArray(o.lots) &&
+            o.lots.length &&
+            o.lots.every((l) => l && l.buyId && Number.isFinite(l.qty) && l.qty > 0)))
+    )
+    .map((o) => {
+      const base = {
+        id: String(o.id || uid()),
+        op: o.op,
+        asset: o.asset,
+        name: o.name.trim().slice(0, 40),
+        date: o.date,
+        price: o.price,
+        note: String(o.note || '').slice(0, 120),
+        createdAt: Number(o.createdAt) || Date.now(),
+        symbol: typeof o.symbol === 'string' ? o.symbol.trim().toUpperCase().slice(0, 20) : '',
+        logo: typeof o.logo === 'string' && /^https:\/\//.test(o.logo) ? o.logo.slice(0, 300) : '',
+      };
+      if (o.op === 'buy') {
+        return {
+          ...base,
+          qty: round8(o.qty),
+          recurringId: o.recurringId ? String(o.recurringId) : undefined,
+          pending: o.pending === true || undefined, // compra automática con precio por confirmar
+        };
+      }
+      return {
+        ...base,
+        lots: o.lots.map((l) => ({ buyId: String(l.buyId), qty: round8(l.qty) })),
+        incomeId: o.incomeId ? String(o.incomeId) : null,
+      };
+    });
+
+  // Fijos: gastos, ingresos e inversiones que se apuntan solos cada mes
+  s.recurring = (Array.isArray(data.recurring) ? data.recurring : [])
+    .filter(
+      (r) =>
+        r &&
+        RULE_KINDS.includes(r.kind) &&
+        Number.isInteger(r.amount) && r.amount > 0 &&
+        Number.isInteger(r.day) && r.day >= 1 && r.day <= 31 &&
+        isMonth(r.start) &&
+        (r.kind !== 'investment' ||
+          (r.asset in ASSETS && typeof r.name === 'string' && r.name.trim() &&
+            Number.isInteger(r.price) && r.price > 0))
+    )
+    .map((r) => {
+      const base = {
+        id: String(r.id || uid()),
+        kind: r.kind,
+        amount: r.amount,
+        day: r.day,
+        start: r.start,
+        lastMonth: isMonth(r.lastMonth) ? r.lastMonth : '',
+        active: r.active !== false,
+        note: String(r.note || '').slice(0, 120),
+        createdAt: Number(r.createdAt) || Date.now(),
+      };
+      if (r.kind !== 'investment') {
+        return {
+          ...base,
+          category: String(r.category || (r.kind === 'income' ? 'otros-ing' : 'otros')),
+          shared: r.kind === 'expense' && r.shared === true,
+          shareId: r.shareId ? String(r.shareId) : '',
+        };
+      }
+      return {
+        ...base,
+        asset: r.asset,
+        name: r.name.trim().slice(0, 40),
+        price: r.price,
+        symbol: typeof r.symbol === 'string' ? r.symbol.trim().toUpperCase().slice(0, 20) : '',
+        logo: typeof r.logo === 'string' && /^https:\/\//.test(r.logo) ? r.logo.slice(0, 300) : '',
+      };
+    });
+  return s;
+}
+
+function load() {
+  if (!profile) return defaultState();
+  const raw = localStorage.getItem(profile.key);
+  if (!raw) return defaultState();
+  try {
+    return normalize(JSON.parse(raw));
+  } catch (e) {
+    // No perder nunca datos: se guarda una copia de lo que no se pudo leer.
+    localStorage.setItem(`${profile.key}-corrupt-${Date.now()}`, raw);
+    console.error('Datos dañados, se empieza de cero', e);
+    return defaultState();
+  }
+}
+
+/** Guarda en el iPhone y sube los cambios a la nube (si está activada). */
+function save() {
+  if (!saveLocalOnly()) return;
+  if (typeof cloudPushNow === 'function') cloudPushNow();
+}
+function saveLocalOnly() {
+  if (!profile) return false; // bloqueada: nunca se escribe sobre los datos de nadie
+  try {
+    localStorage.setItem(profile.key, JSON.stringify(state));
+    return true;
+  } catch (e) {
+    appAlert('Puede que el iPhone no tenga espacio libre. Detalle: ' + e.message, 'No se pudieron guardar los datos');
+    return false;
+  }
+}
+
+/* ---------- Estado ---------- */
+let state = defaultState(); // se cargan los datos del perfil al entrar con su contraseña
+const view = {
+  tab: 'list',
+  month: todayStr().slice(0, 7),
+  // hoja de edición
+  editingId: null, // movimiento (gasto/ingreso) que se edita
+  editingInvId: null, // operación de inversión que se consulta / edita
+  readOnly: false,
+  formType: 'expense', // expense | income | investment
+  formCat: CATEGORIES.expense[0].id,
+  invOp: 'buy', // buy | sell
+  invAsset: 'stock',
+  invPick: null, // activo elegido en el buscador: { symbol, name, logo }
+  sellSel: new Map(), // id de compra -> cantidad (texto) a vender
+  ruleMode: false, // "Repetir cada mes" activado en la hoja
+  editingRuleId: null, // fijo que se edita
+  editingSharedId: null, // gasto compartido que se modifica (propuesta al otro)
+  autoQtyAmount: null, // compra automática: importe fijo para recalcular la cantidad al cambiar el precio
+};
+
+const txOfMonth = (ym) => state.transactions.filter((t) => t.date.startsWith(ym));
+function totals(list) {
+  let expense = 0, income = 0;
+  for (const t of list) {
+    if (t.type === 'expense') expense += t.amount;
+    else income += t.amount;
+  }
+  return { expense, income, balance: income - expense };
+}
+
+/* ---------- Inversiones: cálculos ---------- */
+const invById = (id) => state.investments.find((o) => o.id === id);
+const buys = () => state.investments.filter((o) => o.op === 'buy');
+const sells = () => state.investments.filter((o) => o.op === 'sell');
+const invKey = (o) => o.asset + '|' + (o.symbol || o.name).trim().toLowerCase();
+const buyCost = (b) => Math.round(b.qty * b.price);
+
+/** Cantidad ya vendida de cada compra. */
+function soldByBuy() {
+  const m = new Map();
+  for (const s of sells()) for (const l of s.lots) m.set(l.buyId, round8((m.get(l.buyId) || 0) + l.qty));
+  return m;
+}
+const isBuySold = (buyId) => sells().some((s) => s.lots.some((l) => l.buyId === buyId));
+
+/** Compras con cantidad pendiente de vender, compradas en `asOf` o antes. */
+function openLots(asOf = '9999-12-31') {
+  const sold = soldByBuy();
+  return buys()
+    .filter((b) => b.date <= asOf)
+    .map((b) => ({ buy: b, remaining: round8(b.qty - (sold.get(b.id) || 0)) }))
+    .filter((l) => l.remaining > 1e-9)
+    .sort((a, b) => a.buy.name.localeCompare(b.buy.name, 'es') || a.buy.date.localeCompare(b.buy.date));
+}
+
+/** Detalle de una venta: coste de lo vendido, importe obtenido y resultado. */
+function sellDetails(op) {
+  const lines = op.lots
+    .map((l) => {
+      const buy = invById(l.buyId);
+      if (!buy) return null;
+      const cost = Math.round(l.qty * buy.price);
+      const proceeds = Math.round(l.qty * op.price);
+      return { buy, qty: l.qty, cost, proceeds, pnl: proceeds - cost };
+    })
+    .filter(Boolean);
+  const sum = (k) => lines.reduce((a, l) => a + l[k], 0);
+  return {
+    lines,
+    qty: round8(lines.reduce((a, l) => a + l.qty, 0)),
+    cost: sum('cost'),
+    proceeds: sum('proceeds'),
+    pnl: sum('pnl'),
+  };
+}
+
+/** Cartera actual agrupada por activo. */
+function portfolio() {
+  const groups = new Map();
+  for (const l of openLots()) {
+    const k = invKey(l.buy);
+    if (!groups.has(k)) {
+      groups.set(k, { name: l.buy.name, asset: l.buy.asset, symbol: l.buy.symbol, logo: l.buy.logo, qty: 0, cost: 0 });
+    }
+    const g = groups.get(k);
+    g.qty = round8(g.qty + l.remaining);
+    g.cost += Math.round(l.remaining * l.buy.price);
+  }
+  return [...groups.values()].sort((a, b) => b.cost - a.cost);
+}
+
+/* ---------- Fijos: se apuntan solos cada mes ---------- */
+const ruleById = (id) => state.recurring.find((r) => r.id === id);
+const ruleDate = (r, ym) => `${ym}-${pad(Math.min(r.day, daysInMonth(ym)))}`;
+/** Primer mes que aún no se ha apuntado. */
+function ruleNextMonth(r) {
+  const next = r.lastMonth ? shiftMonth(r.lastMonth, 1) : r.start;
+  return next > r.start ? next : r.start;
+}
+/** Fechas que tocaba apuntar hasta hoy y aún no se han apuntado. */
+function dueDates(r, today = todayStr()) {
+  const out = [];
+  let m = ruleNextMonth(r);
+  while (out.length < 600) {
+    const d = ruleDate(r, m);
+    if (d > today) break;
+    out.push(d);
+    m = shiftMonth(m, 1);
+  }
+  return out;
+}
+/** Próxima fecha en la que se apuntará. */
+function ruleNextDate(r) {
+  let m = ruleNextMonth(r);
+  const today = todayStr();
+  for (let i = 0; i < 600 && ruleDate(r, m) <= today; i++) m = shiftMonth(m, 1);
+  return ruleDate(r, m);
+}
+/** Precio para una compra automática: el indicado en el fijo (se actualiza al confirmar cada compra). */
+const rulePrice = (r) => r.price;
+
+function createOccurrence(r, date) {
+  if (r.kind === 'investment') {
+    const price = rulePrice(r);
+    state.investments.push({
+      id: uid(), op: 'buy', asset: r.asset, name: r.name, symbol: r.symbol, logo: r.logo,
+      qty: round8(r.amount / price), price, date, note: r.note, createdAt: Date.now(),
+      recurringId: r.id, pending: true,
+    });
+  } else {
+    const tx = {
+      id: uid(), type: r.kind, amount: r.amount, category: r.category, date, note: r.note,
+      createdAt: Date.now(), recurringId: r.id,
+    };
+    // Fijo compartido: se apunta mi mitad y la otra mitad le llega al otro perfil
+    const rs = r.kind === 'expense' && r.shared && r.shareId && sharedById(r.shareId);
+    if (isLive(rs)) {
+      // Se usa lo acordado con el otro (si hay un cambio sin aceptar, sigue lo anterior)
+      const { mine, partner } = splitHalf(rs.total);
+      Object.assign(tx, { amount: mine, category: rs.category, note: rs.note || '' });
+      const item = newSharedItem({
+        kind: 'expense', total: rs.total, partnerAmount: partner, category: rs.category, date,
+        note: rs.note || '', ruleShareId: rs.id, fromTxId: tx.id, status: rs.status,
+      });
+      if (rs.status === 'accepted') setEvent(item, 'auto'); // ya aceptado: se le avisa de que se ha apuntado
+      tx.sharedId = item.id;
+    }
+    state.transactions.push(tx);
+  }
+}
+
+/** Apunta todo lo que toque hasta hoy (también los meses en que no se abrió la app). */
+function applyRecurring() {
+  let n = 0;
+  for (const r of state.recurring) {
+    if (!r.active) continue;
+    for (const d of dueDates(r)) {
+      createOccurrence(r, d);
+      r.lastMonth = d.slice(0, 7);
+      n++;
+    }
+  }
+  if (n) { save(); saveShared(); }
+  return n;
+}
+
+/* ---------- Perfiles ---------- */
+const avatar = (p, cls = 'avatar') => el('span', { class: cls, 'data-p': p.id, 'aria-hidden': 'true' }, p.name[0]);
+
+function renderProfileUI() {
+  document.documentElement.dataset.profile = profile ? profile.id : '';
+  if (!profile) return;
+  $$('[data-profile-btn]').forEach((b) => {
+    b.replaceChildren(avatar(profile), el('span', {}, profile.name), el('span', { class: 'chev', 'aria-hidden': 'true' }, '▾'));
+    b.setAttribute('aria-label', `Perfil: ${profile.name}. Cambiar de perfil`);
+  });
+}
+
+/* ---------- Contraseñas (PIN de 4 cifras) ----------
+ * Se guarda solo un resumen (hash PBKDF2 con sal), nunca la contraseña. Si un perfil
+ * todavía no tiene contraseña propia, vale la inicial: 1234. */
+const PINS_KEY = 'gastos-pins';
+const DEFAULT_PIN = '1234';
+const PIN_LEN = 4;
+const hasSubtle = () => !!(window.crypto && crypto.subtle && window.isSecureContext);
+function pinRecords() {
+  try { return JSON.parse(localStorage.getItem(PINS_KEY)) || {}; } catch { return {}; }
+}
+async function hashPin(pin, salt, alg) {
+  if (alg === 'pbkdf2') {
+    const enc = new TextEncoder();
+    const key = await crypto.subtle.importKey('raw', enc.encode(pin), 'PBKDF2', false, ['deriveBits']);
+    const bits = await crypto.subtle.deriveBits(
+      { name: 'PBKDF2', hash: 'SHA-256', salt: enc.encode(salt), iterations: 100000 }, key, 256);
+    return [...new Uint8Array(bits)].map((b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  // Sin conexión segura (http) no hay WebCrypto: resumen sencillo
+  let h = 0x811c9dc5;
+  for (const c of salt + pin) { h ^= c.charCodeAt(0); h = Math.imul(h, 0x01000193) >>> 0; }
+  return h.toString(16);
+}
+async function verifyPin(p, pin) {
+  const r = pinRecords()[p.id];
+  if (!r) return pin === DEFAULT_PIN;
+  if (r.alg === 'pbkdf2' && !hasSubtle()) return false;
+  return (await hashPin(pin, r.salt, r.alg)) === r.hash;
+}
+async function setPin(p, pin) {
+  const alg = hasSubtle() ? 'pbkdf2' : 'fnv';
+  const salt = uid();
+  const recs = pinRecords();
+  recs[p.id] = { alg, salt, hash: await hashPin(pin, salt, alg) };
+  localStorage.setItem(PINS_KEY, JSON.stringify(recs));
+}
+
+/* ---------- Pantalla de bloqueo ---------- */
+const lockState = { pick: null, pin: '', busy: false, fails: 0, blockedUntil: 0 };
+
+/** Elegir perfil. Con { link: true } es para unir la cuenta de la nube a un perfil (solo la primera vez). */
+function showLockChoose({ link = false } = {}) {
+  showLockPanel('lockChoose');
+  $('#lockChooseSub').hidden = !link;
+  $('#lockProfiles').replaceChildren(
+    ...PROFILES.map((p) =>
+      el('button', { type: 'button', class: 'lock-profile', onclick: () => (link ? linkProfile(p) : showLockPin(p)) },
+        avatar(p, 'avatar big'), el('span', {}, p.name)))
+  );
+}
+
+/** Pedir el PIN. Con { fixed: true } (iPhone vinculado) no hay botón de volver. */
+function showLockPin(p, { fixed = false } = {}) {
+  showLockPanel('lockPin');
+  lockState.pick = p;
+  lockState.pin = '';
+  document.documentElement.dataset.profile = p.id; // colores del perfil elegido
+  $('#lockBack').hidden = fixed;
+  $('#lockWho').replaceChildren(avatar(p, 'avatar big'), el('div', { class: 'lock-name' }, p.name));
+  setLockMsg('Introduce tu contraseña');
+  drawPinDots();
+}
+
+function setLockMsg(text, error = false) {
+  const m = $('#lockMsg');
+  m.textContent = text;
+  m.classList.toggle('error', error);
+}
+
+function drawPinDots() {
+  $$('#pinDots i').forEach((d, i) => d.classList.toggle('on', i < lockState.pin.length));
+}
+
+async function pinKey(k) {
+  if (!lockState.pick || lockState.busy) return;
+  if (k === 'del') { lockState.pin = lockState.pin.slice(0, -1); drawPinDots(); return; }
+  if (Date.now() < lockState.blockedUntil) return;
+  if (lockState.pin.length >= PIN_LEN) return;
+  lockState.pin += k;
+  drawPinDots();
+  if (lockState.pin.length < PIN_LEN) return;
+
+  lockState.busy = true;
+  const ok = await verifyPin(lockState.pick, lockState.pin);
+  lockState.busy = false;
+  if (ok) {
+    lockState.fails = 0;
+    unlock(lockState.pick);
+    return;
+  }
+  lockState.fails++;
+  lockState.pin = '';
+  const dots = $('#pinDots');
+  dots.classList.remove('shake');
+  void dots.offsetWidth; // reinicia la animación
+  dots.classList.add('shake');
+  setTimeout(drawPinDots, 350);
+  if (lockState.fails >= 5) {
+    // Tras 5 intentos fallidos, espera de 30 segundos
+    lockState.blockedUntil = Date.now() + 30000;
+    lockState.fails = 0;
+    setLockMsg('Demasiados intentos. Espera 30 segundos.', true);
+    setTimeout(() => { if (lockState.pick) setLockMsg('Introduce tu contraseña'); }, 30000);
+  } else {
+    setLockMsg('Contraseña incorrecta', true);
+  }
+}
+
+function buildKeypad() {
+  const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', 'del'];
+  $('#keypad').replaceChildren(
+    ...keys.map((k) =>
+      k === ''
+        ? el('span')
+        : el('button', {
+            type: 'button',
+            class: 'key' + (k === 'del' ? ' del' : ''),
+            'aria-label': k === 'del' ? 'Borrar' : k,
+            onclick: () => pinKey(k),
+          }, k === 'del' ? '⌫' : k))
+  );
+}
+
+function unlock(p) {
+  profile = p;
+  state = load();
+  shared = loadShared();
+  view.month = todayStr().slice(0, 7);
+  view.tab = 'list';
+  syncShared(); // respuestas del otro perfil a mis gastos compartidos
+  applyRecurring(); // fijos pendientes de este perfil
+  $('#lockScreen').hidden = true;
+  lockState.pick = null;
+  lockState.pin = '';
+  document.body.classList.remove('locked');
+  render();
+  window.scrollTo(0, 0);
+  // Si el otro perfil le ha enviado gastos compartidos, se le muestran nada más entrar
+  if (myNotifications().actions.length) openNotifs();
+  // Con la nube: se conecta y trae lo último (mientras, se ve lo guardado en el iPhone)
+  if (cloudMode() && cloud.user && linkedProfile() === p) cloudStart();
+}
+
+/** Cierra la sesión: se vacía todo lo que había en pantalla y se vuelve a elegir perfil. */
+function lock() {
+  cloudStop();
+  if (!$('#backdrop').hidden) closeSheet();
+  closeNotifs(false);
+  profile = null;
+  view.tab = 'list';
+  state = defaultState();
+  shared = { items: [] };
+  $('#pinForm').hidden = true;
+  $('#pinError').hidden = true;
+  render();
+  showLockStart();
+  $('#lockScreen').hidden = false;
+  document.body.classList.add('locked');
+}
+
+async function changePin(ev) {
+  ev.preventDefault();
+  const err = (m) => { $('#pinError').textContent = m; $('#pinError').hidden = false; };
+  const oldPin = $('#pinOld').value, n1 = $('#pinNew').value, n2 = $('#pinNew2').value;
+  if (!(await verifyPin(profile, oldPin))) return err('La contraseña actual no es correcta.');
+  if (!/^\d{4}$/.test(n1)) return err('La nueva contraseña debe tener 4 cifras.');
+  if (n1 !== n2) return err('Las dos contraseñas nuevas no coinciden.');
+  await setPin(profile, n1);
+  for (const id of ['#pinOld', '#pinNew', '#pinNew2']) $(id).value = '';
+  $('#pinForm').hidden = true;
+  $('#pinError').hidden = true;
+  appAlert(`A partir de ahora, para entrar en el perfil de ${profile.name} usa la contraseña nueva.`, 'Contraseña cambiada');
+}
+
+/* =========================================================
+ * Gastos compartidos entre los dos perfiles
+ * Se guardan aparte (gastos-shared) porque los ven los dos; los datos privados
+ * de cada perfil solo se tocan cuando ese perfil está dentro.
+ *  - expense: gasto dividido a medias. from = quien lo pagó y lo creó.
+ *  - rule:    propuesta de compartir un fijo cada mes.
+ *  - settle:  pago para saldar cuentas (from paga a to).
+ * Estados: pending → accepted | rejected; cualquiera de los dos puede cancelarlo.
+ * ========================================================= */
+const SHARED_KEY = 'gastos-shared';
+const SHARED_KINDS = ['expense', 'rule', 'settle'];
+const SHARED_STATUS = ['pending', 'accepted', 'rejected', 'cancelled'];
+let shared = { items: [] };
+const partnerOf = (p = profile) => PROFILES.find((x) => x.id !== p.id);
+const profName = (id) => (PROFILES.find((p) => p.id === id) || { name: id }).name;
+const sharedById = (id) => shared.items.find((i) => i.id === id);
+const isLive = (i) => !!i && (i.status === 'pending' || i.status === 'accepted');
+/** A medias: si sobra un céntimo, lo pone quien paga. */
+const splitHalf = (total) => { const partner = Math.floor(total / 2); return { mine: total - partner, partner }; };
+
+function normalizeShared(d) {
+  const ids = PROFILES.map((p) => p.id);
+  const items = (d && Array.isArray(d.items) ? d.items : []).filter(
+    (i) =>
+      i && i.id && SHARED_KINDS.includes(i.kind) && SHARED_STATUS.includes(i.status) &&
+      ids.includes(i.from) && ids.includes(i.to) && i.from !== i.to &&
+      Number.isInteger(i.total) && i.total > 0 && isDate(i.date) &&
+      (i.kind === 'settle' || (Number.isInteger(i.partnerAmount) && i.partnerAmount >= 0))
+  );
+  return { items };
+}
+function loadShared() {
+  try { return normalizeShared(JSON.parse(localStorage.getItem(SHARED_KEY) || 'null')); }
+  catch { return { items: [] }; }
+}
+function saveShared() {
+  if (!saveSharedLocalOnly()) return;
+  if (typeof cloudPushNow === 'function') cloudPushNow();
+}
+function saveSharedLocalOnly() {
+  if (!profile) return false;
+  try { localStorage.setItem(SHARED_KEY, JSON.stringify(shared)); return true; }
+  catch (e) { appAlert('Detalle: ' + e.message, 'No se pudieron guardar los gastos compartidos'); return false; }
+}
+
+function newSharedItem(fields) {
+  const me = profile.id, other = partnerOf().id;
+  const now = Date.now();
+  const item = {
+    id: uid(), from: me, to: other, status: 'pending', createdAt: now, createdBy: me,
+    event: 'created', eventBy: me, eventAt: now, seen: { [me]: true, [other]: true },
+    note: '', ...fields,
+  };
+  shared.items.push(item);
+  return item;
+}
+/** Registra un cambio; si notify, al otro le aparece como notificación. */
+function setEvent(item, event, notify = true) {
+  const me = profile.id;
+  const other = item.from === me ? item.to : item.from;
+  Object.assign(item, { event, eventBy: me, eventAt: Date.now() });
+  item.seen = { ...(item.seen || {}), [me]: true, [other]: !notify };
+}
+
+/** Mi parte de un gasto que me han compartido, apuntada en mis movimientos. */
+function addMyShare(i) {
+  const tx = {
+    id: uid(), type: 'expense', amount: i.partnerAmount, category: i.category, date: i.date,
+    note: i.note || '', createdAt: Date.now(), sharedId: i.id,
+  };
+  state.transactions.push(tx);
+  i.toTxId = tx.id;
+}
+
+/** Aplica en mis datos lo que haya hecho el otro: aceptar, rechazar, borrar o fijos ya aceptados. */
+function syncShared() {
+  if (!profile) return 0;
+  const me = profile.id;
+  let changed = 0;
+  for (const i of shared.items) {
+    if (i.kind !== 'expense') continue;
+    if (i.to === me && i.status === 'accepted' && !i.toTxId && i.partnerAmount > 0) { addMyShare(i); changed++; continue; }
+    if (i.from === me && i.status === 'rejected' && !i.fullApplied) {
+      const t = state.transactions.find((x) => x.id === i.fromTxId);
+      if (t) t.amount = i.total; // no lo acepta: el gasto entero es mío
+      i.fullApplied = true;
+      changed++;
+    }
+    const myTx = i.from === me ? i.fromTxId : i.toTxId;
+    if (i.status === 'cancelled' && myTx && state.transactions.some((x) => x.id === myTx)) {
+      state.transactions = state.transactions.filter((x) => x.id !== myTx);
+      changed++;
+    }
+    // Cambios aceptados: mi movimiento se ajusta a lo acordado
+    const t = isLive(i) && myTx && state.transactions.find((x) => x.id === myTx);
+    if (t) {
+      const want = {
+        amount: i.from === me ? i.total - i.partnerAmount : i.partnerAmount,
+        category: i.category, date: i.date, note: i.note || '',
+      };
+      if (Object.keys(want).some((k) => t[k] !== want[k])) { Object.assign(t, want); changed++; }
+    }
+  }
+  // Fijos compartidos con un cambio rechazado: mi fijo vuelve a lo acordado
+  for (const i of shared.items) {
+    if (i.kind !== 'rule' || i.from !== me || i.status !== 'accepted' || i.proposal) continue;
+    const r = state.recurring.find((x) => x.shareId === i.id);
+    if (!r) continue;
+    const want = { amount: i.total, category: i.category, day: i.day, note: i.note || '' };
+    if (Object.keys(want).some((k) => r[k] !== want[k])) { Object.assign(r, want); changed++; }
+  }
+  if (changed) { save(); saveShared(); }
+  return changed;
+}
+
+function respondShared(item, accept) {
+  if (!item || item.status !== 'pending' || item.to !== profile.id) return;
+  item.status = accept ? 'accepted' : 'rejected';
+  setEvent(item, item.status);
+  if (item.kind === 'rule') {
+    // Los meses de ese fijo que ya se habían apuntado siguen la misma respuesta
+    for (const o of shared.items) {
+      if (o.kind === 'expense' && o.ruleShareId === item.id && o.status === 'pending') {
+        o.status = item.status;
+        o.seen = { ...o.seen, [o.from]: true, [o.to]: true };
+        if (accept && o.partnerAmount > 0) addMyShare(o);
+      }
+    }
+  } else if (accept && item.partnerAmount > 0) {
+    addMyShare(item);
+  }
+  save();
+  saveShared();
+}
+
+/** Deja de compartir / elimina para los dos. */
+function cancelShared(item) {
+  if (!item || item.status === 'cancelled') return;
+  if (item.kind === 'rule') {
+    item.status = 'cancelled';
+    setEvent(item, 'cancelled');
+    // Los meses aún sin respuesta dejan de compartirse (se le apuntan enteros a quien paga)
+    for (const o of shared.items) {
+      if (o.kind === 'expense' && o.ruleShareId === item.id && o.status === 'pending') {
+        o.status = 'rejected';
+        o.seen = { ...o.seen, [o.from]: true, [o.to]: true };
+      }
+    }
+  } else {
+    const notify = item.status === 'accepted' || item.kind === 'settle';
+    item.status = 'cancelled';
+    setEvent(item, 'cancelled', notify);
+  }
+  syncShared();
+  save();
+  saveShared();
+}
+
+/** Crea, actualiza o cancela la propuesta de compartir un fijo según su interruptor. */
+function syncRuleShare(r) {
+  const rs = r.shareId && sharedById(r.shareId);
+  if (r.kind === 'expense' && r.shared) {
+    const { partner } = splitHalf(r.amount);
+    const fields = { total: r.amount, partnerAmount: partner, category: r.category, day: r.day, note: r.note };
+    if (rs && rs.status === 'accepted') {
+      // Ya aceptado: el cambio es una propuesta que el otro tiene que aceptar
+      proposeChange(rs, fields);
+    } else if (isLive(rs)) {
+      Object.assign(rs, fields, { date: ruleDate(r, r.start) });
+    } else {
+      r.shareId = newSharedItem({ kind: 'rule', ruleId: r.id, ...fields, date: ruleDate(r, r.start) }).id;
+    }
+  } else if (isLive(rs)) {
+    cancelShared(rs);
+  }
+  saveShared();
+}
+
+function ruleShareLabel(r) {
+  const rs = r.shared && r.shareId && sharedById(r.shareId);
+  if (!rs) return '';
+  const other = partnerOf().name;
+  if (rs.status === 'pending') return ` · 👥⏳ ${other}`;
+  if (rs.status === 'accepted') return ` · 👥 a medias con ${other}` + (rs.proposal ? ' · ✏️ cambio pendiente' : '');
+  return '';
+}
+
+function sharedMark(t) {
+  const i = t.sharedId && sharedById(t.sharedId);
+  if (!isLive(i)) return '';
+  return i.status === 'pending' ? '👥⏳ ' : '👥 ';
+}
+
+/** Lo que tengo que responder y los avisos que aún no he visto. */
+function myNotifications() {
+  if (!profile) return { actions: [], infos: [] };
+  const me = profile.id;
+  const pendingRules = new Set(shared.items.filter((i) => i.kind === 'rule' && i.status === 'pending').map((i) => i.id));
+  const actions = shared.items
+    .filter((i) =>
+      (i.to === me && i.status === 'pending' && i.kind !== 'settle' && !(i.ruleShareId && pendingRules.has(i.ruleShareId))) ||
+      (isLive(i) && i.proposal && i.proposal.by !== me))
+    .sort((a, b) => ((b.proposal && b.proposal.at) || b.createdAt) - ((a.proposal && a.proposal.at) || a.createdAt));
+  const infos = shared.items
+    .filter((i) => i.seen && i.seen[me] === false && i.eventBy !== me)
+    .sort((a, b) => b.eventAt - a.eventAt);
+  return { actions, infos };
+}
+
+/** Saldo: positivo si el otro me debe, negativo si le debo yo. */
+function sharedBalance() {
+  const me = profile.id;
+  let b = 0;
+  for (const i of shared.items) {
+    if (i.from !== me && i.to !== me) continue;
+    if (i.kind === 'expense' && i.status === 'accepted') b += i.from === me ? i.partnerAmount : -i.partnerAmount;
+    if (i.kind === 'settle' && i.status !== 'cancelled') b += i.from === me ? i.total : -i.total;
+  }
+  return b;
+}
+
+const sharedDesc = (i) => i.note || catById(i.category).name;
+
+function infoText(i) {
+  const who = profName(i.eventBy);
+  const d = `«${sharedDesc(i)}» (${fmt(i.total)})`;
+  if (i.kind === 'settle') {
+    if (i.event === 'cancelled') return `${who} ha borrado el pago de ${fmt(i.total)}.`;
+    return i.from === i.eventBy
+      ? `${who} ha registrado que te ha pagado ${fmt(i.total)}.`
+      : `${who} ha registrado que le has pagado ${fmt(i.total)}.`;
+  }
+  if (i.kind === 'rule') {
+    if (i.event === 'accepted') return `${who} ha aceptado compartir el fijo ${d}. Cada mes se le apuntará su mitad.`;
+    if (i.event === 'rejected') return `${who} ha rechazado compartir el fijo ${d}. Se te seguirá apuntando entero.`;
+    if (i.event === 'cancelled') return `${who} ha dejado de compartir el fijo ${d}.`;
+  }
+  if (i.event === 'modify-accepted') return `${who} ha aceptado tus cambios en ${d}.`;
+  if (i.event === 'modify-rejected') return `${who} ha rechazado tus cambios en ${d}. Se queda como estaba.`;
+  if (i.event === 'accepted') return `${who} ha aceptado ${d}. Te debe ${fmt(i.partnerAmount)}.`;
+  if (i.event === 'rejected') return `${who} ha rechazado ${d}. Se te ha apuntado el gasto completo.`;
+  if (i.event === 'cancelled') return `${who} ha eliminado el gasto compartido ${d}.`;
+  if (i.event === 'auto') return `Se ha apuntado tu parte de ${d}: ${fmt(i.partnerAmount)} (${monthLabel(i.date.slice(0, 7)).toLowerCase()}).`;
+  return `${who}: ${d}`;
+}
+
+function renderBell() {
+  const { actions, infos } = myNotifications();
+  const n = actions.length + infos.length;
+  $$('[data-bell]').forEach((b) => {
+    b.hidden = !profile;
+    b.replaceChildren(...[
+      el('span', { 'aria-hidden': 'true' }, '🔔'),
+      n ? el('span', { class: 'badge' }, n > 9 ? '9+' : String(n)) : null,
+    ].filter(Boolean));
+    b.setAttribute('aria-label', n ? `Notificaciones: ${n} nuevas` : 'Notificaciones');
+  });
+}
+
+function notifCard(i) {
+  const from = profName(i.from);
+  const cat = catById(i.category);
+  const isRule = i.kind === 'rule';
+  const months = isRule ? shared.items.filter((o) => o.ruleShareId === i.id && o.status === 'pending').length : 0;
+  const respond = (accept) => {
+    const cur = sharedById(i.id); // puede haber llegado una versión más nueva de la nube
+    if (cur) respondShared(cur, accept);
+    renderNotifs();
+    render();
+  };
+  return el('div', { class: 'card notif-card' },
+    el('div', { class: 'notif-head' },
+      avatar(PROFILES.find((p) => p.id === i.from)),
+      el('span', {}, isRule ? `${from} quiere compartir un gasto fijo contigo` : `${from} ha compartido un gasto contigo`)),
+    el('div', { class: 'notif-body' },
+      el('span', { class: 'cat-icon', style: `background:${cat.color}26` }, cat.icon),
+      el('span', { class: 'tx-main' },
+        el('div', { class: 'tx-title' }, sharedDesc(i)),
+        el('div', { class: 'tx-note' },
+          isRule
+            ? `${cat.name} · día ${i.day} de cada mes · total ${fmt(i.total)}`
+            : `${cat.name} · ${shortDate(i.date)} · total ${fmt(i.total)}`)),
+      el('span', { class: 'tx-amount stacked' },
+        el('span', {}, fmt(i.partnerAmount) + (isRule ? '/mes' : '')),
+        el('small', { class: 'rule-status' }, 'tu parte'))),
+    months ? el('p', { class: 'notif-extra' }, `Incluye ${months} mes${months === 1 ? '' : 'es'} ya apuntado${months === 1 ? '' : 's'}.`) : null,
+    el('div', { class: 'notif-actions' },
+      el('button', { type: 'button', class: 'btn reject', onclick: () => respond(false) }, 'Rechazar'),
+      el('button', { type: 'button', class: 'btn accept', onclick: () => respond(true) }, 'Aceptar'))
+  );
+}
+
+const EVENT_ICONS = {
+  accepted: '✅', rejected: '❌', cancelled: '🗑️', auto: '🔁', created: '💸', 'modify-accepted': '✏️', 'modify-rejected': '↩️',
+};
+
+function renderNotifs() {
+  const { actions, infos } = myNotifications();
+  const nodes = [];
+  if (actions.length) {
+    nodes.push(el('h2', { class: 'section-title' }, 'Por responder'),
+      ...actions.map((i) => (i.proposal && i.proposal.by !== profile.id ? proposalCard(i) : notifCard(i))));
+  }
+  if (infos.length) {
+    nodes.push(el('h2', { class: 'section-title' }, 'Novedades'),
+      el('div', { class: 'card list-group' },
+        infos.map((i) => el('div', { class: 'row notif-info' },
+          el('span', { class: 'notif-ico', 'aria-hidden': 'true' }, EVENT_ICONS[i.event] || '🔔'),
+          el('span', {}, infoText(i))))));
+  }
+  if (!nodes.length) {
+    nodes.push(el('div', { class: 'empty' }, el('div', { class: 'big' }, '🔔'), el('div', {}, 'No tienes notificaciones.')));
+  }
+  $('#notifList').replaceChildren(...nodes);
+}
+
+function openNotifs() {
+  if (!profile) return;
+  renderNotifs();
+  $('#notifBackdrop').hidden = false;
+  document.body.style.overflow = 'hidden';
+}
+/** Al cerrar, las novedades quedan vistas (lo que hay que responder sigue ahí). */
+function closeNotifs(markSeen = true) {
+  if ($('#notifBackdrop').hidden) return;
+  $('#notifBackdrop').hidden = true;
+  document.body.style.overflow = '';
+  if (markSeen && profile) {
+    const me = profile.id;
+    const infos = myNotifications().infos;
+    for (const i of infos) i.seen = { ...i.seen, [me]: true };
+    if (infos.length) saveShared();
+    render();
+  }
+}
+
+
+/* ---------- Modificar un gasto compartido (propuesta que el otro acepta o rechaza) ---------- */
+const PROPOSAL_KEYS = ['total', 'category', 'date', 'note', 'day'];
+
+/** Guarda una propuesta de cambio; si no cambia nada respecto a lo acordado, retira la mía. */
+function proposeChange(i, ch) {
+  const me = profile.id;
+  const keys = PROPOSAL_KEYS.filter((k) => k in ch);
+  const same = keys.every((k) => (ch[k] ?? '') === (i[k] ?? ''));
+  if (same) {
+    if (i.proposal && i.proposal.by === me) i.proposal = null;
+    return false;
+  }
+  i.proposal = { ...ch, by: me, at: Date.now() };
+  return true;
+}
+
+function respondProposal(i, accept) {
+  const p = i.proposal;
+  if (!p || p.by === profile.id || !isLive(i)) return;
+  if (accept) {
+    for (const k of [...PROPOSAL_KEYS, 'partnerAmount']) if (k in p) i[k] = p[k];
+  }
+  i.proposal = null;
+  setEvent(i, accept ? 'modify-accepted' : 'modify-rejected');
+  syncShared();
+  save();
+  saveShared();
+}
+
+/** Qué hacer al tocar un compartido: responder, modificar o dejar de compartir. */
+async function openSharedItem(i) {
+  const me = profile.id;
+  const other = partnerOf().name;
+  if ((i.status === 'pending' && i.to === me) || (i.proposal && i.proposal.by !== me)) return openNotifs();
+  if (i.kind === 'rule') {
+    const r = i.from === me && state.recurring.find((x) => x.shareId === i.id);
+    if (r) return openRuleSheet(r); // quien paga el fijo lo modifica desde su fijo
+    if (await appConfirm(`Solo ${profName(i.from)} puede modificarlo, porque es quien lo paga. Si dejas de compartirlo, lo ya apuntado se mantiene.`,
+      { title: '¿Dejar de compartir este fijo?', ok: 'Dejar de compartir', danger: true })) {
+      cancelShared(i);
+      render();
+    }
+    return;
+  }
+  openSharedEdit(i);
+}
+
+function openSharedEdit(i) {
+  resetSheet();
+  const me = profile.id;
+  const other = partnerOf().name;
+  view.editingSharedId = i.id;
+  const v = i.proposal && i.proposal.by === me ? i.proposal : i; // si ya propuse un cambio, lo sigo editando
+  view.formCat = v.category;
+  $('#amountInput').value = centsToInput(v.total);
+  $('#dateInput').value = v.date;
+  $('#noteInput').value = v.note || '';
+  $('#typeSeg').hidden = true;
+  $('#sheetTitle').textContent = 'Gasto compartido';
+  const payer = i.from === me ? 'tú' : profName(i.from);
+  const mine = i.from === me ? i.total - i.partnerAmount : i.partnerAmount;
+  $('#invInfo').textContent =
+    `Importe total del gasto (pagó ${payer}; se divide a medias, tu parte ahora es ${fmt(mine)}). ` +
+    (i.status === 'pending'
+      ? `${other} aún no lo ha aceptado: verá directamente los cambios.`
+      : `Si lo modificas, ${other} recibirá una notificación para aceptar o rechazar el cambio; mientras tanto se queda como está.`) +
+    (i.proposal && i.proposal.by === me ? ` Ya tienes un cambio esperando a ${other}: si guardas, lo sustituyes.` : '');
+  $('#invInfo').hidden = false;
+  $('#deleteBtn').hidden = false;
+  $('#deleteBtn').textContent = 'Eliminar para los dos';
+  setFormType('expense');
+  $('#saveBtn').textContent = i.status === 'pending' ? 'Guardar' : 'Proponer';
+  openBackdrop();
+}
+
+function saveSharedEdit() {
+  const i = sharedById(view.editingSharedId);
+  if (!isLive(i)) return true;
+  const total = parseAmount($('#amountInput').value);
+  if (!(total > 0)) return showFormError('Introduce un importe válido (por ejemplo 12,50).'), false;
+  const date = $('#dateInput').value;
+  if (!isDate(date)) return showFormError('Elige una fecha.'), false;
+  const ch = {
+    total, partnerAmount: splitHalf(total).partner, category: view.formCat, date,
+    note: $('#noteInput').value.trim().slice(0, 120),
+  };
+  if (i.status === 'pending' && i.from === profile.id) {
+    Object.assign(i, ch); // aún no aceptado: el otro verá ya la versión nueva
+  } else if (proposeChange(i, ch)) {
+    appAlert(`${partnerOf().name} recibirá una notificación para aceptarlo o rechazarlo. Mientras tanto, el gasto se queda como estaba.`, 'Cambio enviado');
+  }
+  syncShared();
+  saveShared();
+  return true;
+}
+
+function proposalCard(i) {
+  const p = i.proposal;
+  const from = profName(p.by);
+  const isRule = i.kind === 'rule';
+  const cat = catById(p.category || i.category);
+  const me = profile.id;
+  const myShare = (x) => (i.from === me ? x.total - splitHalf(x.total).partner : splitHalf(x.total).partner);
+  const lines = [];
+  const line = (label, a, b) => lines.push(el('div', { class: 'diff-row' },
+    el('span', { class: 'diff-label' }, label), el('span', { class: 'diff-old' }, a), el('span', { 'aria-hidden': 'true' }, '→'), el('strong', {}, b)));
+  if (p.total !== i.total) {
+    line(isRule ? 'Importe al mes' : 'Importe', fmt(i.total), fmt(p.total));
+    line('Tu parte', fmt(myShare(i)), fmt(myShare(p)));
+  }
+  if ('date' in p && p.date !== i.date) line('Fecha', shortDate(i.date), shortDate(p.date));
+  if ('day' in p && p.day !== i.day) line('Día', `día ${i.day}`, `día ${p.day}`);
+  if (p.category !== i.category) line('Categoría', catById(i.category).name, cat.name);
+  if ((p.note || '') !== (i.note || '')) line('Nota', i.note || '—', p.note || '—');
+  const respond = (accept) => {
+    const cur = sharedById(i.id);
+    if (cur) respondProposal(cur, accept);
+    renderNotifs();
+    render();
+  };
+  return el('div', { class: 'card notif-card' },
+    el('div', { class: 'notif-head' },
+      avatar(PROFILES.find((x) => x.id === p.by)),
+      el('span', {}, `${from} quiere modificar ${isRule ? 'un fijo compartido' : 'un gasto compartido'}`)),
+    el('div', { class: 'notif-body' },
+      el('span', { class: 'cat-icon', style: `background:${cat.color}26` }, cat.icon),
+      el('span', { class: 'tx-main' },
+        el('div', { class: 'tx-title' }, sharedDesc(i)),
+        el('div', { class: 'tx-note' }, isRule ? `Fijo · día ${i.day} de cada mes` : `${shortDate(i.date)} · pagó ${profName(i.from)}`))),
+    el('div', { class: 'diff' }, lines),
+    el('div', { class: 'notif-actions' },
+      el('button', { type: 'button', class: 'btn reject', onclick: () => respond(false) }, 'Rechazar'),
+      el('button', { type: 'button', class: 'btn accept', onclick: () => respond(true) }, 'Aceptar'))
+  );
+}
+
+/* ---------- Pestaña Compartidos ---------- */
+function sharedRow(i) {
+  const me = profile.id;
+  const other = partnerOf().name;
+  const payer = i.from === me ? 'tú' : profName(i.from);
+  let icon, title, sub, right;
+  if (i.kind === 'settle') {
+    icon = el('span', { class: 'cat-icon', style: 'background:#8e8e9326' }, '💸');
+    title = i.from === me ? `Pagaste a ${other}` : `${other} te pagó`;
+    sub = `Pago para saldar cuentas · ${compactDay(i.date)}`;
+    right = el('span', { class: 'tx-amount' }, fmt(i.total));
+  } else {
+    const cat = catById(i.category);
+    icon = el('span', { class: 'cat-icon', style: `background:${cat.color}26` }, cat.icon);
+    title = sharedDesc(i);
+    let status = { pending: ' · ⏳ Pendiente', rejected: ' · ✗ Rechazado', cancelled: ' · Eliminado' }[i.status] || '';
+    if (isLive(i) && i.proposal) status += i.proposal.by === me ? ` · ✏️ Cambio esperando a ${other}` : ' · ✏️ Cambio por revisar';
+    if (i.kind === 'rule') {
+      sub = `Paga ${payer} · día ${i.day} de cada mes${status}`;
+      right = el('span', { class: 'tx-amount stacked' },
+        el('span', {}, `${fmt(i.total)}/mes`),
+        el('small', { class: 'rule-status' }, `${fmt(i.partnerAmount)} cada uno`));
+    } else {
+      sub = `Pagó ${payer} · ${compactDay(i.date)}${status}`;
+      const effect = i.status === 'accepted' ? (i.from === me ? i.partnerAmount : -i.partnerAmount) : 0;
+      right = el('span', { class: 'tx-amount stacked' },
+        el('span', {}, fmt(i.total)),
+        el('small', { class: effect > 0 ? 'pos' : effect < 0 ? 'neg' : 'rule-status' }, effect ? fmtSigned(effect) : 'a medias'));
+    }
+  }
+  const onclick = () => {
+    i = sharedById(i.id) || i; // versión más reciente
+    if (i.kind === 'settle') {
+      if (i.createdBy === me && i.status !== 'cancelled') {
+        appConfirm(`${partnerOf().name} recibirá un aviso y el saldo volverá a como estaba.`, { title: '¿Borrar este pago?', ok: 'Borrar', danger: true })
+          .then((yes) => { if (yes) { cancelShared(i); render(); } });
+      }
+      return;
+    }
+    if (isLive(i)) openSharedItem(i);
+  };
+  return el('button', { class: 'tx' + (i.status === 'rejected' || i.status === 'cancelled' ? ' paused' : ''), type: 'button', onclick },
+    icon,
+    el('span', { class: 'tx-main' }, el('div', { class: 'tx-title' }, title), el('div', { class: 'tx-note' }, sub)),
+    right);
+}
+
+async function recordSettle(ev) {
+  ev.preventDefault();
+  const b = sharedBalance();
+  const amount = parseAmount($('#settleAmount').value);
+  const other = partnerOf();
+  if (!(amount > 0)) return appAlert('Escribe el importe pagado, por ejemplo 25 o 25,50.', 'Importe no válido');
+  if (amount > Math.abs(b) && !await appConfirm(`Ahora mismo se deben ${fmt(Math.abs(b))} y has puesto ${fmt(amount)}.`,
+    { title: '¿Registrar un pago mayor que la deuda?', ok: 'Registrar' })) return;
+  const payer = b > 0 ? other.id : profile.id; // paga quien debe
+  const item = newSharedItem({
+    kind: 'settle', from: payer, to: payer === profile.id ? other.id : profile.id,
+    total: amount, partnerAmount: 0, date: todayStr(), status: 'accepted',
+  });
+  setEvent(item, 'created'); // se le avisa al otro
+  saveShared();
+  render();
+}
+
+function renderShared() {
+  const me = profile.id;
+  const other = partnerOf();
+  const b = sharedBalance();
+  $('#sharedBalance').replaceChildren(...[
+    el('div', { class: 'shared-who' },
+      avatar(profile), el('span', { class: 'shared-arrow', 'aria-hidden': 'true' }, '⇆'), avatar(other)),
+    el('div', { class: 'balance-label' }, b > 0 ? `${other.name} te debe` : b < 0 ? `Le debes a ${other.name}` : 'Estáis en paz'),
+    el('div', { class: 'balance ' + (b > 0 ? 'pos' : b < 0 ? 'neg' : '') }, fmt(Math.abs(b))),
+    b !== 0
+      ? el('form', { class: 'settle-form', onsubmit: recordSettle },
+          el('input', { id: 'settleAmount', type: 'text', inputmode: 'decimal', value: centsToInput(Math.abs(b)), 'aria-label': 'Importe pagado', autocomplete: 'off' }),
+          el('button', { type: 'submit', class: 'btn accept' }, b > 0 ? `${other.name} me ha pagado` : `He pagado a ${other.name}`))
+      : el('p', { class: 'muted-text' }, 'Cuando uno pague un gasto compartido, aquí verás quién le debe dinero a quién.'),
+  ]);
+
+  const items = shared.items.filter((i) => i.from === me || i.to === me);
+  const lists = [];
+  const section = (title, rows, right = '') => {
+    if (rows.length) {
+      lists.push(el('div', { class: 'day-header' }, el('span', {}, title), el('span', {}, right)),
+        el('div', { class: 'day-group' }, rows.map(sharedRow)));
+    }
+  };
+  const ruleStatus = (i) => i.ruleShareId && sharedById(i.ruleShareId) && sharedById(i.ruleShareId).status;
+  section('Pendientes de respuesta',
+    items.filter((i) => i.status === 'pending' && i.kind === 'expense' && ruleStatus(i) !== 'pending')
+      .concat(items.filter((i) => i.status === 'pending' && i.kind === 'rule'))
+      .sort((a, c) => c.createdAt - a.createdAt));
+  section('Fijos compartidos', items.filter((i) => i.kind === 'rule' && i.status === 'accepted').sort((a, c) => a.day - c.day));
+
+  // Historial por mes
+  const hist = items
+    .filter((i) => (i.kind === 'settle' && i.status !== 'cancelled') || (i.kind === 'expense' && (i.status === 'accepted' || i.status === 'rejected')))
+    .sort((a, c) => c.date.localeCompare(a.date) || c.createdAt - a.createdAt);
+  const byMonth = new Map();
+  for (const i of hist) {
+    const m = i.date.slice(0, 7);
+    if (!byMonth.has(m)) byMonth.set(m, []);
+    byMonth.get(m).push(i);
+  }
+  for (const [m, rows] of byMonth) {
+    const total = rows.filter((i) => i.kind === 'expense' && i.status === 'accepted').reduce((a, i) => a + i.total, 0);
+    section(monthLabel(m), rows, total ? `${fmt(total)} compartido` : '');
+  }
+  if (!lists.length) {
+    lists.push(el('div', { class: 'empty' },
+      el('div', { class: 'big' }, '👥'),
+      el('div', {}, 'Aún no hay gastos compartidos.'),
+      el('div', {}, `Al añadir un gasto, activa «Compartir con ${other.name}» y se dividirá a medias.`)));
+  }
+  lists.push(el('p', { class: 'footnote' },
+    `Los gastos compartidos se dividen a medias y a cada uno se le apunta su mitad en Movimientos (a ${other.name}, cuando lo acepta). ` +
+    'Toca un gasto para eliminarlo o un fijo para dejar de compartirlo. Los pagos para saldar cuentas no cuentan como gasto ni como ingreso.'));
+  $('#sharedLists').replaceChildren(...lists);
+}
+
+/* ---------- Render ---------- */
+function render() {
+  renderProfileUI();
+  renderMonthPicker();
+  const TITLES = { fixed: 'Fijos', shared: 'Compartidos', settings: 'Ajustes' }; // pestañas sin selector de mes
+  const titled = view.tab in TITLES;
+  $('#topbar').hidden = titled;
+  $('#monthGrid').hidden = view.tab === 'year';
+  $('#settingsTitle').hidden = !titled;
+  $('#pageTitle').textContent = TITLES[view.tab] || '';
+  $('#fab').hidden = view.tab === 'settings';
+  for (const name of ['list', 'stats', 'year', 'fixed', 'shared', 'settings']) $(`#tab-${name}`).hidden = view.tab !== name;
+  renderBell();
+  $$('.tab-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === view.tab));
+
+  if (view.tab === 'list') { renderSummary(); renderInvMonth(); renderList(); }
+  if (view.tab === 'stats') renderStats();
+  if (view.tab === 'year') renderYear();
+  if (view.tab === 'fixed') renderFixed();
+  if (view.tab === 'shared' && profile) renderShared();
+  if (view.tab === 'settings') renderSettings();
+}
+
+function renderMonthPicker() {
+  const year = view.month.slice(0, 4);
+  const thisMonth = todayStr().slice(0, 7);
+  const withData = new Set(
+    [...state.transactions, ...state.investments].map((t) => t.date.slice(0, 7))
+  );
+  $('#yearLabel').textContent = year;
+  $('#monthGrid').replaceChildren(
+    ...MONTHS_SHORT.map((label, i) => {
+      const ym = `${year}-${pad(i + 1)}`;
+      const cls = ['month-btn'];
+      if (ym === view.month) cls.push('active');
+      if (ym === thisMonth) cls.push('today');
+      if (withData.has(ym)) cls.push('has-data');
+      return el('button', {
+        type: 'button',
+        role: 'tab',
+        class: cls.join(' '),
+        'aria-selected': ym === view.month ? 'true' : 'false',
+        'aria-label': monthLabel(ym),
+        onclick: () => { view.month = ym; render(); },
+      }, label);
+    })
+  );
+}
+
+function renderSummary() {
+  const { expense, income, balance } = totals(txOfMonth(view.month));
+  const box = $('#summary');
+  box.replaceChildren(
+    el('div', { class: 'balance-label' }, `Balance de ${monthName(view.month).toLowerCase()}`),
+    el('div', { class: 'balance ' + (balance < 0 ? 'neg' : '') }, fmt(balance)),
+    el('div', { class: 'split' },
+      el('div', {}, el('small', {}, 'Gastos'), el('strong', { class: 'neg' }, fmt(expense))),
+      el('div', {}, el('small', {}, 'Ingresos'), el('strong', { class: 'pos' }, fmt(income)))
+    )
+  );
+
+  const budget = state.settings.budget;
+  if (budget > 0) {
+    const ratio = expense / budget;
+    const color = ratio < 0.75 ? 'var(--income)' : ratio < 1 ? 'var(--warn)' : 'var(--expense)';
+    const left = budget - expense;
+    box.append(
+      el('div', { class: 'budget' },
+        el('div', { class: 'bar' },
+          el('span', { style: `width:${Math.min(ratio, 1) * 100}%;background:${color}` })),
+        el('p', {},
+          left >= 0
+            ? `Te quedan ${fmt(left)} de ${fmt(budget)} (${Math.round(ratio * 100)} %)`
+            : `Te has pasado ${fmt(-left)} del presupuesto de ${fmt(budget)}`)
+      )
+    );
+  }
+}
+
+function invRow(op) {
+  let title, sub, right;
+  if (op.op === 'buy') {
+    title = `Compra · ${op.name}`;
+    sub = (op.pending ? '⏳ Confirma el precio · ' : op.recurringId ? '🔁 ' : '') +
+      `${fmtQty(op.qty)} a ${fmt(op.price)} · ${dayLabel(op.date)}`;
+    right = el('span', { class: 'tx-amount' }, fmt(buyCost(op)));
+  } else {
+    const d = sellDetails(op);
+    title = `Venta · ${op.name}`;
+    sub = `${fmtQty(d.qty)} a ${fmt(op.price)} · ${dayLabel(op.date)}`;
+    right = el('span', { class: 'tx-amount stacked' },
+      el('span', {}, fmt(d.proceeds)),
+      el('small', { class: d.pnl < 0 ? 'neg' : d.pnl > 0 ? 'pos' : '' }, fmtSigned(d.pnl)));
+  }
+  return el('button', { class: 'tx', type: 'button', onclick: () => openInvSheet(op) },
+    assetIcon(op),
+    el('span', { class: 'tx-main' }, el('div', { class: 'tx-title' }, title), el('div', { class: 'tx-note' }, sub)),
+    right
+  );
+}
+
+function renderInvMonth() {
+  const ops = state.investments
+    .filter((o) => o.date.startsWith(view.month))
+    .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt);
+  const box = $('#invMonth');
+  if (!ops.length) { box.replaceChildren(); return; }
+  const bought = ops.filter((o) => o.op === 'buy').reduce((a, o) => a + buyCost(o), 0);
+  const sold = ops.filter((o) => o.op === 'sell').reduce((a, o) => a + sellDetails(o).proceeds, 0);
+  box.replaceChildren(
+    el('div', { class: 'day-header' }, el('span', {}, 'Inversiones del mes')),
+    el('div', { class: 'day-group' }, ops.map(invRow)),
+    el('p', { class: 'inv-note' },
+      [bought ? `Invertido ${fmt(bought)}` : '', sold ? `Vendido ${fmt(sold)}` : ''].filter(Boolean).join(' · ') +
+      '. Las compras no cuentan como gasto; el beneficio o la pérdida de cada venta se apunta en Ingresos.')
+  );
+}
+
+function renderList() {
+  const list = txOfMonth(view.month).sort(
+    (a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt
+  );
+  const box = $('#txList');
+  if (!list.length) {
+    box.replaceChildren(
+      el('div', { class: 'empty' },
+        el('div', { class: 'big' }, '🧾'),
+        el('div', {}, 'No hay movimientos este mes.'),
+        el('div', {}, 'Pulsa + para añadir el primero.'))
+    );
+    return;
+  }
+  // Dos listas separadas: gastos a la izquierda, ingresos a la derecha
+  const column = (type, title, emptyText) => {
+    const items = list.filter((t) => t.type === type);
+    return el('div', { class: 'tx-col' },
+      el('div', { class: 'tx-col-head' },
+        el('span', {}, title),
+        el('span', { class: 'count' }, String(items.length))),
+      items.length
+        ? el('div', { class: 'tx-col-list' }, items.map(miniTxRow))
+        : el('div', { class: 'tx-col-empty' }, emptyText));
+  };
+  box.replaceChildren(
+    el('div', { class: 'tx-cols' },
+      column('expense', 'Gastos', 'Sin gastos este mes'),
+      column('income', 'Ingresos', 'Sin ingresos este mes'))
+  );
+}
+
+/** "Hoy", "Ayer" o "8 dic" */
+function compactDay(ds) {
+  const label = dayLabel(ds);
+  if (label === 'Hoy' || label === 'Ayer') return label;
+  return strToDate(ds).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' }).replace('.', '');
+}
+
+/** Movimiento en formato compacto para las columnas. */
+function miniTxRow(t) {
+  const cat = catById(t.category);
+  const signed = t.type === 'expense' ? -t.amount : t.amount;
+  const linked = t.investmentId && invById(t.investmentId);
+  return el('button', {
+    class: 'mini-tx',
+    type: 'button',
+    onclick: () => (linked ? openInvSheet(linked) : openSheet(t)),
+  },
+    el('div', { class: 'mini-top' },
+      linked && linked.logo
+        ? assetIcon(linked, 'mini-icon')
+        : el('span', { class: 'mini-icon', style: `background:${cat.color}26` }, cat.icon),
+      el('span', { class: 'mini-cat' }, cat.name)),
+    el('div', {
+      class: 'mini-amount ' + (t.type === 'income' ? (signed < 0 ? 'neg' : 'pos') : ''),
+    }, fmtSigned(signed)),
+    el('div', { class: 'mini-sub' }, sharedMark(t) + (t.recurringId ? '🔁 ' : '') + compactDay(t.date) + (t.note ? ` · ${t.note}` : ''))
+  );
+}
+
+/* ---------- Resumen mensual ---------- */
+
+/** Media mensual del resto de meses con movimientos (sin contar `excludeYm`). */
+function monthlyAverages(excludeYm) {
+  const months = new Set();
+  for (const t of state.transactions) {
+    const m = t.date.slice(0, 7);
+    if (m !== excludeYm) months.add(m);
+  }
+  const n = months.size;
+  const sums = { expense: 0, income: 0, cat: { expense: new Map(), income: new Map() } };
+  for (const t of state.transactions) {
+    if (!months.has(t.date.slice(0, 7))) continue;
+    sums[t.type] += t.amount;
+    const map = sums.cat[t.type];
+    map.set(t.category, (map.get(t.category) || 0) + t.amount);
+  }
+  const avg = (v) => (n ? Math.round(v / n) : 0);
+  const avgMap = (m) => new Map([...m].map(([k, v]) => [k, avg(v)]));
+  return {
+    n,
+    expense: avg(sums.expense),
+    income: avg(sums.income),
+    cat: { expense: avgMap(sums.cat.expense), income: avgMap(sums.cat.income) },
+  };
+}
+
+/** Etiqueta "+12 % (+15,30 €)" comparando con la media. higherIsBad: true para gastos. */
+function deltaEl(value, avg, higherIsBad, nMonths) {
+  if (!nMonths) return el('span', { class: 'delta' }, 'Sin media');
+  if (avg === 0) return el('span', { class: 'delta' + (value > 0 && higherIsBad ? ' bad' : '') }, value > 0 ? 'Nuevo' : '—');
+  const diff = value - avg;
+  if (diff === 0) return el('span', { class: 'delta' }, '= media');
+  if (Math.abs(diff) / Math.abs(avg) < 0.005) return el('span', { class: 'delta' }, '≈ media');
+  const worse = higherIsBad ? diff > 0 : diff < 0;
+  const sign = diff > 0 ? '+' : '−';
+  return el('span', { class: 'delta ' + (worse ? 'bad' : 'good') },
+    `${sign}${pctStr(Math.abs(diff) / Math.abs(avg))} (${sign}${fmt(Math.abs(diff))})`);
+}
+
+/** Desglose por categoría del mes, con la media de cada categoría marcada en la barra. */
+function categoryBreakdown(list, type, avgs) {
+  const higherIsBad = type === 'expense';
+  const total = totals(list)[type];
+  const byCat = new Map();
+  for (const t of list) if (t.type === type) byCat.set(t.category, (byCat.get(t.category) || 0) + t.amount);
+  // Incluye también categorías con media pero sin movimientos este mes
+  for (const id of avgs.cat[type].keys()) if (!byCat.has(id)) byCat.set(id, 0);
+
+  const rows = [...byCat.entries()]
+    .map(([id, amount]) => ({ id, amount, avg: avgs.cat[type].get(id) || 0 }))
+    .sort((a, b) => b.amount - a.amount || b.avg - a.avg);
+  if (!rows.length) {
+    return [el('div', { class: 'empty', style: 'padding:16px' },
+      type === 'expense' ? 'Sin gastos este mes.' : 'Sin ingresos este mes.')];
+  }
+  const scale = Math.max(1, ...rows.map((r) => Math.max(r.amount, r.avg)));
+  const nodes = rows.map((r) => {
+    const cat = catById(r.id);
+    return el('div', { class: 'cat-row' },
+      el('span', { class: 'cat-icon', style: `background:${cat.color}26` }, cat.icon),
+      el('div', { class: 'info' },
+        el('div', { class: 'line' }, el('span', {}, cat.name), el('span', {}, fmt(r.amount))),
+        el('div', { class: 'bar' },
+          el('span', { style: `width:${(Math.max(0, r.amount) / scale) * 100}%;background:${cat.color}` }),
+          avgs.n && r.avg > 0 ? el('i', { class: 'avg-mark', style: `left:${(r.avg / scale) * 100}%` }) : null),
+        el('div', { class: 'meta' },
+          el('span', {},
+            (total > 0 ? pctStr(r.amount / total) + ' del total' : '') +
+            (avgs.n ? `${total > 0 ? ' · ' : ''}media ${fmt(r.avg)}` : '')),
+          deltaEl(r.amount, r.avg, higherIsBad, avgs.n))
+      ));
+  });
+  if (avgs.n) nodes.push(el('div', { class: 'legend-inline' }, el('i'), 'Marca = media mensual de la categoría'));
+  return nodes;
+}
+
+function renderStats() {
+  const ym = view.month;
+  const list = txOfMonth(ym);
+  const { expense, income, balance } = totals(list);
+  const thisMonth = todayStr().slice(0, 7);
+  const isFuture = ym > thisMonth;
+  const days = ym === thisMonth ? new Date().getDate() : daysInMonth(ym);
+  const expenses = list.filter((t) => t.type === 'expense');
+  const avgs = monthlyAverages(ym);
+
+  // Día con más gasto
+  const byDay = new Map();
+  for (const t of expenses) byDay.set(t.date, (byDay.get(t.date) || 0) + t.amount);
+  const topDay = [...byDay.entries()].sort((a, b) => b[1] - a[1])[0];
+  const biggest = [...expenses].sort((a, b) => b.amount - a.amount)[0];
+
+  $('#statsTitle').textContent = monthLabel(ym);
+
+  $('#statsKpis').replaceChildren(
+    el('div', { class: 'kpis' },
+      kpi('Gastado', fmt(expense), 'neg'),
+      kpi('Ingresado', fmt(income), 'pos'),
+      kpi('Balance', fmt(balance), balance < 0 ? 'neg' : 'pos'),
+      kpi('Tasa de ahorro', income > 0 ? pctStr(balance / income) : '—', balance < 0 ? 'neg' : ''),
+      kpi('Media diaria', isFuture ? '—' : fmt(Math.round(expense / days)), '',
+        isFuture ? null : `en ${days} día${days === 1 ? '' : 's'}`),
+      kpi('Nº de gastos', String(expenses.length), '',
+        expenses.length ? `media ${fmt(Math.round(expense / expenses.length))}` : null),
+      kpi('Mayor gasto', biggest ? fmt(biggest.amount) : '—', '',
+        biggest ? catById(biggest.category).name + (biggest.note ? ` · ${biggest.note}` : '') : null),
+      kpi('Día de más gasto', topDay ? fmt(topDay[1]) : '—', '', topDay ? dayLabel(topDay[0]) : null)
+    )
+  );
+
+  // Totales frente a la media
+  const compareRow = (label, value, avg, higherIsBad, cls) =>
+    el('div', { class: 'compare-row' },
+      el('div', { class: 'left' }, el('small', {}, label), el('strong', { class: cls }, fmt(value))),
+      el('div', { class: 'right' },
+        avgs.n ? el('div', {}, `Media: ${fmt(avg)}`) : null,
+        deltaEl(value, avg, higherIsBad, avgs.n)));
+  $('#statsCompare').replaceChildren(
+    compareRow('Gastos', expense, avgs.expense, true, 'neg'),
+    compareRow('Ingresos', income, avgs.income, false, 'pos'),
+    compareRow('Balance', balance, avgs.income - avgs.expense, false, balance < 0 ? 'neg' : '')
+  );
+
+  $('#catBreakdown').replaceChildren(...categoryBreakdown(list, 'expense', avgs));
+  $('#incomeBreakdown').replaceChildren(...categoryBreakdown(list, 'income', avgs));
+
+  // Top 5 gastos
+  const top = [...expenses].sort((a, b) => b.amount - a.amount).slice(0, 5);
+  $('#topExpenses').replaceChildren(
+    ...(top.length
+      ? top.map((t, i) => {
+          const cat = catById(t.category);
+          return el('div', { class: 'top-row' },
+            el('span', { class: 'rank' }, String(i + 1)),
+            el('span', { class: 'cat-icon', style: `background:${cat.color}26` }, cat.icon),
+            el('span', { class: 'tx-main' },
+              el('div', { class: 'tx-title' }, t.note || cat.name),
+              el('div', { class: 'tx-note' }, `${cat.name} · ${dayLabel(t.date)}`)),
+            el('span', { class: 'tx-amount' }, fmt(t.amount)));
+        })
+      : [el('div', { class: 'empty', style: 'padding:16px' }, 'Sin gastos este mes.')])
+  );
+
+  $('#avgFootnote').textContent = avgs.n
+    ? `La media se calcula con los otros ${avgs.n} mes${avgs.n === 1 ? '' : 'es'} que tienen movimientos (sin contar ${monthName(ym).toLowerCase()}).`
+    : 'Todavía no hay otros meses con movimientos para calcular la media.';
+}
+
+function kpi(label, value, cls = '', sub = null) {
+  return el('div', {}, el('small', {}, label), el('strong', { class: cls }, value),
+    sub ? el('span', { class: 'sub' }, sub) : null);
+}
+
+/* ---------- Gráficos (SVG) ---------- */
+
+/** Escala "bonita" para el eje Y (en céntimos). */
+function niceScale(min, max, count = 4) {
+  if (min === max) max = min + 10000;
+  const rough = (max - min) / count;
+  const mag = Math.pow(10, Math.floor(Math.log10(rough)));
+  const norm = rough / mag;
+  const step = (norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 2.5 ? 2.5 : norm <= 5 ? 5 : 10) * mag;
+  const lo = Math.floor(min / step) * step;
+  const hi = Math.ceil(max / step) * step;
+  const ticks = [];
+  for (let v = lo; v <= hi + step / 2; v += step) ticks.push(Math.round(v));
+  return { min: lo, max: hi, ticks };
+}
+
+/** Barra con el extremo de datos redondeado (4px) y la base recta. */
+function barPath(x, y0, y1, w) {
+  let h = y0 - y1;
+  if (Math.abs(h) < 1) { h = h < 0 ? -1 : 1; y1 = y0 - h; }
+  const r = Math.min(4, w / 2, Math.abs(h));
+  if (h > 0) {
+    return `M${x},${y0}V${y1 + r}Q${x},${y1} ${x + r},${y1}H${x + w - r}Q${x + w},${y1} ${x + w},${y1 + r}V${y0}Z`;
+  }
+  return `M${x},${y0}V${y1 - r}Q${x},${y1} ${x + r},${y1}H${x + w - r}Q${x + w},${y1} ${x + w},${y1 - r}V${y0}Z`;
+}
+
+/**
+ * Gráfico de columnas (una o varias series) con tooltip al tocar.
+ * series: [{ name, values: [céntimos], cls: (v) => 'clase-css' }]
+ */
+function columnChart({ labels, series, width, height = 190, tooltip, highlight }) {
+  const W = Math.max(260, Math.floor(width));
+  const H = height;
+  const padL = 40, padR = 4, padT = 12, padB = 24;
+  const all = series.flatMap((s) => s.values);
+  const sc = niceScale(Math.min(0, ...all), Math.max(0, ...all));
+  const plotW = W - padL - padR, plotH = H - padT - padB;
+  const y = (v) => padT + ((sc.max - v) / (sc.max - sc.min)) * plotH;
+  const band = plotW / labels.length;
+  const gap = 2;
+  const n = series.length;
+  const barW = Math.min(24, Math.max(3, (band * 0.7 - gap * (n - 1)) / n));
+  const groupW = n * barW + gap * (n - 1);
+
+  const root = svg('svg', { viewBox: `0 0 ${W} ${H}`, width: W, height: H, class: 'chart-svg', 'aria-hidden': 'true' });
+  const hl = svg('rect', { class: 'band-hl', x: 0, y: padT, width: band, height: plotH, rx: 6, opacity: 0 });
+  root.append(hl);
+
+  for (const t of sc.ticks) {
+    root.append(
+      svg('line', { x1: padL, x2: W - padR, y1: y(t), y2: y(t), class: 'grid' + (t === 0 ? ' zero' : '') }),
+      svg('text', { x: padL - 6, y: y(t) + 4, 'text-anchor': 'end', class: 'tick' }, fmtCompact(t))
+    );
+  }
+  labels.forEach((lab, i) => {
+    const bx = padL + i * band + (band - groupW) / 2;
+    series.forEach((s, j) => {
+      const v = s.values[i];
+      if (!v) return;
+      root.append(svg('path', { d: barPath(bx + j * (barW + gap), y(0), y(v), barW), class: s.cls(v) }));
+    });
+    root.append(svg('text', {
+      x: padL + i * band + band / 2, y: H - 7, 'text-anchor': 'middle',
+      class: 'tick' + (i === highlight ? ' strong' : ''),
+    }, lab));
+  });
+
+  const wrap = el('div', { class: 'chart-wrap' });
+  const tip = el('div', { class: 'chart-tip', hidden: true });
+  const show = (i) => {
+    hl.setAttribute('x', padL + i * band);
+    hl.setAttribute('opacity', 1);
+    tip.replaceChildren(...tooltip(i));
+    tip.hidden = false;
+    const cx = padL + i * band + band / 2;
+    const tw = tip.offsetWidth;
+    tip.style.left = Math.min(Math.max(cx - tw / 2, 0), W - tw) + 'px';
+  };
+  const hide = () => { hl.setAttribute('opacity', 0); tip.hidden = true; };
+  labels.forEach((_, i) => {
+    const hit = svg('rect', { x: padL + i * band, y: 0, width: band, height: H, fill: 'transparent' });
+    hit.addEventListener('pointerenter', () => show(i));
+    hit.addEventListener('click', () => show(i));
+    root.append(hit);
+  });
+  wrap.addEventListener('pointerleave', hide);
+  wrap.append(root, tip);
+  return wrap;
+}
+
+const tipRow = (swatchCls, label, value) =>
+  el('div', { class: 'tip-row' },
+    swatchCls ? el('i', { class: 'sw ' + swatchCls }) : null,
+    el('span', {}, label),
+    el('strong', {}, value));
+
+/* ---------- Resumen anual ---------- */
+function renderYear() {
+  const year = view.month.slice(0, 4);
+  const months = Array.from({ length: 12 }, (_, i) => `${year}-${pad(i + 1)}`);
+  const data = months.map((m) => ({ m, ...totals(txOfMonth(m)) }));
+  const yearTx = state.transactions.filter((t) => t.date.startsWith(year));
+  const { expense, income, balance } = totals(yearTx);
+  const thisYear = todayStr().slice(0, 4);
+  const elapsed = year < thisYear ? 12 : year === thisYear ? new Date().getMonth() + 1 : 0;
+  const currentIdx = year === thisYear ? new Date().getMonth() : -1;
+
+  $('#yearTitle').textContent = `Resumen ${year}`;
+  $('#yearKpis').replaceChildren(
+    el('div', { class: 'kpis' },
+      kpi('Ingresos totales', fmt(income), 'pos'),
+      kpi('Gastos totales', fmt(expense), 'neg'),
+      kpi('Ahorro', fmt(balance), balance < 0 ? 'neg' : 'pos'),
+      kpi('Tasa de ahorro', income > 0 ? pctStr(balance / income) : '—', balance < 0 ? 'neg' : ''),
+      kpi('Gasto medio mensual', elapsed ? fmt(Math.round(expense / elapsed)) : '—', '',
+        elapsed ? `en ${elapsed} mes${elapsed === 1 ? '' : 'es'}` : null),
+      kpi('Ahorro medio mensual', elapsed ? fmt(Math.round(balance / elapsed)) : '—',
+        balance < 0 ? 'neg' : '')
+    )
+  );
+
+  // Ancho disponible para los gráficos (la tarjeta tiene 16px de padding a cada lado)
+  const width = ($('#yearChartMonths').clientWidth || 358) - 32;
+
+  // 1) Ingresos y gastos por mes
+  $('#yearChartMonths').replaceChildren(
+    el('div', { class: 'chart-legend' },
+      el('span', {}, el('i', { class: 'sw s-income' }), 'Ingresos'),
+      el('span', {}, el('i', { class: 'sw s-expense' }), 'Gastos')),
+    columnChart({
+      labels: MONTHS_SHORT.map((m) => m.charAt(0)),
+      width,
+      highlight: currentIdx,
+      series: [
+        { name: 'Ingresos', values: data.map((d) => d.income), cls: () => 'bar s-income' },
+        { name: 'Gastos', values: data.map((d) => d.expense), cls: () => 'bar s-expense' },
+      ],
+      tooltip: (i) => [
+        el('div', { class: 'tip-title' }, monthLabel(months[i])),
+        tipRow('s-income', 'Ingresos', fmt(data[i].income)),
+        tipRow('s-expense', 'Gastos', fmt(data[i].expense)),
+        tipRow(null, 'Ahorro', fmt(data[i].balance)),
+      ],
+    }),
+    el('p', { class: 'chart-hint' }, 'Toca un mes para ver los importes.')
+  );
+
+  // 2) Ahorro mensual (positivo / negativo)
+  $('#yearChartSavings').replaceChildren(
+    el('p', { class: 'chart-sub' }, 'Ingresos menos gastos de cada mes'),
+    columnChart({
+      labels: MONTHS_SHORT.map((m) => m.charAt(0)),
+      width,
+      height: 170,
+      highlight: currentIdx,
+      series: [{
+        name: 'Ahorro',
+        values: data.map((d) => d.balance),
+        cls: (v) => 'bar ' + (v >= 0 ? 'd-pos' : 'd-neg'),
+      }],
+      tooltip: (i) => [
+        el('div', { class: 'tip-title' }, monthLabel(months[i])),
+        tipRow(data[i].balance >= 0 ? 'd-pos' : 'd-neg', data[i].balance >= 0 ? 'Ahorro' : 'Déficit', fmt(data[i].balance)),
+      ],
+    })
+  );
+
+  // 3) Gastos por categoría en el año (barras horizontales)
+  const byCat = new Map();
+  for (const t of yearTx) if (t.type === 'expense') byCat.set(t.category, (byCat.get(t.category) || 0) + t.amount);
+  const rows = [...byCat.entries()].sort((a, b) => b[1] - a[1]);
+  const max = rows.length ? rows[0][1] : 1;
+  $('#yearCats').replaceChildren(
+    ...(rows.length
+      ? rows.map(([id, amount]) => {
+          const cat = catById(id);
+          return el('div', { class: 'hbar-row' },
+            el('div', { class: 'hbar-label' },
+              el('span', { class: 'hbar-icon' }, cat.icon),
+              el('span', {}, cat.name),
+              el('span', { class: 'hbar-pct' }, pctStr(amount / expense))),
+            el('div', { class: 'hbar-value' }, fmt(amount)),
+            el('div', { class: 'hbar-track' },
+              el('span', { class: 'hbar-fill s-expense', style: `width:${(amount / max) * 100}%` })));
+        })
+      : [el('div', { class: 'empty', style: 'padding:16px' }, `Sin gastos en ${year}.`)])
+  );
+
+  // 4) Tabla por mes (los mismos datos de los gráficos, en texto)
+  const tr = (cells, tag = 'td') => el('tr', {}, cells.map((c, i) => el(tag, { class: i ? 'num' : '' }, c)));
+  $('#yearTable').replaceChildren(
+    el('table', { class: 'data-table' },
+      el('thead', {}, tr(['Mes', 'Ingresos', 'Gastos', 'Ahorro'], 'th')),
+      el('tbody', {}, data.map((d, i) =>
+        el('tr', { class: (d.income || d.expense ? '' : 'muted') + (i === currentIdx ? ' current' : '') },
+          el('td', {}, MONTHS_SHORT[i]),
+          el('td', { class: 'num' }, fmt(d.income)),
+          el('td', { class: 'num' }, fmt(d.expense)),
+          el('td', { class: 'num' + (d.balance < 0 ? ' neg' : '') }, fmt(d.balance))))),
+      el('tfoot', {}, el('tr', {},
+        el('td', {}, 'Total'),
+        el('td', { class: 'num' }, fmt(income)),
+        el('td', { class: 'num' }, fmt(expense)),
+        el('td', { class: 'num' + (balance < 0 ? ' neg' : '') }, fmt(balance)))))
+  );
+
+  // 5) Inversiones
+  const yBuys = buys().filter((b) => b.date.startsWith(year));
+  const ySells = sells().filter((s) => s.date.startsWith(year)).map(sellDetails);
+  const invested = yBuys.reduce((a, b) => a + buyCost(b), 0);
+  const proceeds = ySells.reduce((a, d) => a + d.proceeds, 0);
+  const pnl = ySells.reduce((a, d) => a + d.pnl, 0);
+  const pf = portfolio();
+  const pfCost = pf.reduce((a, g) => a + g.cost, 0);
+  $('#yearInvest').replaceChildren(
+    el('div', { class: 'kpis' },
+      kpi(`Invertido en ${year}`, fmt(invested), '', `${yBuys.length} compra${yBuys.length === 1 ? '' : 's'}`),
+      kpi(`Vendido en ${year}`, fmt(proceeds), '', `${ySells.length} venta${ySells.length === 1 ? '' : 's'}`),
+      kpi('Beneficio / pérdida', ySells.length ? fmtSigned(pnl) : '—', pnl < 0 ? 'neg' : pnl > 0 ? 'pos' : '',
+        'ya incluido en Ingresos'),
+      kpi('Cartera actual', fmt(pfCost), '', 'a precio de compra')
+    ),
+    pf.length
+      ? el('div', { class: 'portfolio' },
+          el('div', { class: 'portfolio-title' }, 'Lo que tienes ahora'),
+          pf.map((g) =>
+            el('div', { class: 'top-row' },
+              assetIcon(g),
+              el('span', { class: 'tx-main' },
+                el('div', { class: 'tx-title' }, g.name),
+                el('div', { class: 'tx-note' }, `${g.symbol ? g.symbol + ' · ' : ''}${fmtQty(g.qty)} · precio medio ${fmt(Math.round(g.cost / g.qty))}`)),
+              el('span', { class: 'tx-amount' }, fmt(g.cost)))))
+      : null
+  );
+}
+
+function renderSettings() {
+  const budgetInput = $('#budgetInput');
+  if (document.activeElement !== budgetInput) {
+    budgetInput.value = state.settings.budget ? centsToInput(state.settings.budget) : '';
+  }
+  $('#currencySelect').value = state.settings.currency;
+  $('#lockBtn').textContent = cloudMode() ? 'Bloquear la app' : 'Cerrar sesión y cambiar de perfil';
+  renderSyncStatus();
+  if (profile) {
+    $('#profileCurrent').replaceChildren(avatar(profile), el('span', { class: 'profile-main' },
+      el('span', { class: 'tx-title' }, profile.name), el('span', { class: 'tx-note' }, 'Perfil activo')));
+  }
+  const standalone = window.navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+  $('#installHint').hidden = standalone;
+  const n = state.transactions.length;
+  const m = state.investments.length;
+  const f = state.recurring.length;
+  $('#statsFootnote').textContent =
+    `${n} movimiento${n === 1 ? '' : 's'}, ${m} operaci${m === 1 ? 'ón' : 'ones'} de inversión y ${f} fijo${f === 1 ? '' : 's'} guardados.`;
+}
+
+/* ---------- Pestaña Fijos ---------- */
+function ruleRow(r) {
+  let icon, title, sub;
+  const when = `Día ${r.day}`;
+  if (r.kind === 'investment') {
+    icon = assetIcon(r);
+    title = r.name;
+    const price = rulePrice(r);
+    sub = `${when} · ≈ ${fmtApproxQty(r.amount / price)} a ${fmt(price)}`;
+  } else {
+    const cat = catById(r.category);
+    icon = el('span', { class: 'cat-icon', style: `background:${cat.color}26` }, cat.icon);
+    title = r.note || cat.name;
+    sub = (r.note ? `${cat.name} · ${when}` : when) + ruleShareLabel(r);
+  }
+  const status = r.active
+    ? `Próximo: ${compactDay(ruleNextDate(r))}`
+    : 'Pausado';
+  return el('button', {
+    class: 'tx' + (r.active ? '' : ' paused'),
+    type: 'button',
+    onclick: () => openRuleSheet(r),
+  },
+    icon,
+    el('span', { class: 'tx-main' }, el('div', { class: 'tx-title' }, title), el('div', { class: 'tx-note' }, sub)),
+    el('span', { class: 'tx-amount stacked' },
+      el('span', { class: r.kind === 'income' ? 'pos' : '' }, (r.kind === 'income' ? '+' : r.kind === 'expense' ? '−' : '') + fmt(r.amount)),
+      el('small', { class: 'rule-status' }, status))
+  );
+}
+
+function renderFixed() {
+  const sum = (kind) => state.recurring.filter((r) => r.active && r.kind === kind).reduce((a, r) => a + r.amount, 0);
+  const inc = sum('income'), exp = sum('expense'), inv = sum('investment');
+  $('#fixedSummary').replaceChildren(
+    el('div', { class: 'kpis three fixed-kpis' },
+      el('div', {}, el('small', {}, 'Ingresos fijos'), el('strong', { class: 'pos' }, fmt(inc))),
+      el('div', {}, el('small', {}, 'Gastos fijos'), el('strong', { class: 'neg' }, fmt(exp))),
+      el('div', {}, el('small', {}, 'Inversión'), el('strong', {}, fmt(inv))))
+  );
+
+  const box = $('#fixedLists');
+  if (!state.recurring.length) {
+    box.replaceChildren(
+      el('div', { class: 'empty' },
+        el('div', { class: 'big' }, '🔁'),
+        el('div', {}, 'Aún no tienes fijos.'),
+        el('div', {}, 'Pulsa +, añade tu nómina, el alquiler, una suscripción o una inversión y activa «Repetir cada mes». Se apuntarán solos cada mes.'))
+    );
+    return;
+  }
+  const order = (a, b) => (b.active - a.active) || a.day - b.day || b.amount - a.amount;
+  const sections = [
+    ['income', 'Ingresos fijos'],
+    ['expense', 'Gastos fijos'],
+    ['investment', 'Inversiones periódicas'],
+  ];
+  box.replaceChildren(
+    ...sections.flatMap(([kind, label]) => {
+      const rules = state.recurring.filter((r) => r.kind === kind).sort(order);
+      if (!rules.length) return [];
+      return [
+        el('div', { class: 'day-header' }, el('span', {}, label), el('span', {}, `${fmt(sum(kind))} al mes`)),
+        el('div', { class: 'day-group' }, rules.map(ruleRow)),
+      ];
+    })
+  );
+  const pending = buys().filter((b) => b.pending).length;
+  if (pending) {
+    box.append(el('p', { class: 'inv-note' },
+      `Tienes ${pending} compra${pending === 1 ? '' : 's'} automática${pending === 1 ? '' : 's'} con el precio por confirmar (⏳ en Movimientos). ` +
+      'Abre cada una y pon el precio real: la cantidad se recalcula para mantener el importe.'));
+  }
+}
+
+/* ---------- Hoja de añadir / editar ---------- */
+function defaultDate() {
+  const today = todayStr();
+  return today.startsWith(view.month) ? today : view.month + '-01';
+}
+
+function setActive(container, attr, value) {
+  $$(`${container} button`).forEach((b) => b.classList.toggle('active', b.dataset[attr] === value));
+}
+
+function setFormType(type) {
+  view.formType = type;
+  setActive('#typeSeg', 'type', type);
+  const isInv = type === 'investment';
+  $('#simplePanel').hidden = isInv;
+  $('#invPanel').hidden = !isInv;
+  $('#formError').hidden = true;
+  if (isInv) {
+    renderInvForm();
+    return;
+  }
+  updateRepeatUI();
+  const amount = $('#amountInput');
+  amount.classList.toggle('expense', type === 'expense');
+  amount.classList.toggle('income', type === 'income');
+  if (!CATEGORIES[type].some((c) => c.id === view.formCat)) view.formCat = CATEGORIES[type][0].id;
+  renderCatGrid();
+}
+
+function renderCatGrid() {
+  $('#catGrid').replaceChildren(
+    ...CATEGORIES[view.formType].map((c) =>
+      el('button', {
+        type: 'button',
+        class: 'cat-btn' + (c.id === view.formCat ? ' active' : ''),
+        disabled: view.readOnly,
+        onclick: () => { view.formCat = c.id; renderCatGrid(); },
+      },
+        el('span', { class: 'cat-icon', style: `background:${c.color}26` }, c.icon),
+        el('span', {}, c.name))
+    )
+  );
+}
+
+function renderInvForm() {
+  setActive('#opSeg', 'op', view.invOp);
+  setActive('#assetSeg', 'asset', view.invAsset);
+  $('#opSeg').hidden = !!view.editingInvId;
+  $('#buyPanel').hidden = view.invOp !== 'buy';
+  $('#sellPanel').hidden = view.invOp !== 'sell';
+  if (view.invOp === 'buy') { updatePickUI(); updateBuyTotal(); }
+  else { closeSuggest(); renderLotList(); updateSellPreview(); }
+  updateRepeatUI();
+}
+
+/* ---------- Repetir cada mes ---------- */
+/** ¿Lo que se está rellenando es un fijo? (las ventas y lo ya guardado no pueden serlo) */
+function isRuleForm() {
+  if (view.editingRuleId) return true;
+  if (!view.ruleMode || view.editingId || view.editingInvId || view.editingSharedId) return false;
+  return !(view.formType === 'investment' && view.invOp === 'sell');
+}
+
+function updateShareUI() {
+  const can = !!profile && view.formType === 'expense' && !view.editingId && !view.editingInvId && !view.editingSharedId;
+  $('#shareCard').hidden = !can;
+  const hint = $('#shareHint');
+  if (!can) { hint.hidden = true; return; }
+  const other = partnerOf();
+  $('#shareLabel').textContent = `👥 Compartir con ${other.name}`;
+  const on = $('#shareToggle').checked;
+  hint.hidden = !on;
+  if (!on) return;
+  const amount = parseAmount($('#amountInput').value);
+  const split = amount > 0 ? splitHalf(amount) : null;
+  const parts = split ? `tú ${fmt(split.mine)} y ${other.name} ${fmt(split.partner)}` : 'la mitad cada uno';
+  const rs = view.editingRuleId && ruleById(view.editingRuleId) && sharedById(ruleById(view.editingRuleId).shareId);
+  hint.textContent = rs && rs.status === 'accepted'
+    ? `Fijo compartido a medias (${parts}). Si cambias el importe, la categoría, el día o la nota, ${other.name} tendrá que aceptar el cambio; hasta entonces se apunta como estaba.`
+    : isRuleForm()
+    ? `Cada mes se divide a medias (${parts}). ${other.name} tendrá que aceptar este fijo una vez; después su parte se le apunta sola.`
+    : `Se divide a medias: ${parts}. ${other.name} recibirá una notificación para aceptarlo o rechazarlo; si lo rechaza, se te apunta entero.`;
+}
+
+function updateRepeatUI() {
+  updateShareUI();
+  const canToggle = !view.editingId && !view.editingInvId && !view.editingRuleId && !view.editingSharedId &&
+    !(view.formType === 'investment' && view.invOp === 'sell');
+  const rule = isRuleForm();
+  $('#repeatCard').hidden = !canToggle && !view.editingRuleId;
+  $('#repeatToggleRow').hidden = !canToggle;
+  $('#repeatDayRow').hidden = !rule;
+  $('#repeatStartRow').hidden = !rule;
+  $('#ruleActiveRow').hidden = !view.editingRuleId;
+  $('#dateRow').hidden = rule;
+  renderRepeatPickers();
+  if (!view.editingId && !view.editingInvId && !view.editingSharedId) {
+    $('#sheetTitle').textContent = view.editingRuleId ? 'Editar fijo' : rule ? 'Nuevo fijo' : 'Nuevo';
+  }
+
+  // Inversión periódica: importe fijo cada mes en lugar de cantidad
+  const invRule = rule && view.formType === 'investment';
+  $('#invAmountRow').hidden = !invRule;
+  $('#qtyRow').hidden = invRule;
+  $('#priceLabel').textContent = invRule ? 'Precio aprox. por unidad' : 'Precio por unidad';
+  $('#buyTotalLabel').textContent = invRule ? 'Unidades aprox. al mes' : 'Total invertido';
+  if (view.formType === 'investment') $('#opSeg').hidden = !!view.editingInvId || rule;
+  updateBuyTotal();
+
+  const hint = $('#repeatHint');
+  hint.hidden = !rule;
+  if (!rule) return;
+  const day = parseInt($('#repeatDay').value, 10) || 1;
+  const start = $('#repeatStart').value;
+  let text = `Se apuntará solo el día ${day} de cada mes${day > 28 ? ' (o el último día si el mes es más corto)' : ''}.`;
+  if (view.editingRuleId) {
+    text += ' Los cambios se aplican a lo que se apunte a partir de ahora; lo ya creado no cambia.';
+  } else if (isMonth(start)) {
+    const due = dueDates({ day, start, lastMonth: '' });
+    if (due.length === 1) text += ` Al guardar se apuntará el de ${monthLabel(due[0].slice(0, 7)).toLowerCase()}.`;
+    else if (due.length > 1) {
+      text += ` Al guardar se apuntarán ${due.length} (de ${monthLabel(due[0].slice(0, 7)).toLowerCase()} a ${monthLabel(due[due.length - 1].slice(0, 7)).toLowerCase()}).`;
+    } else text += ` El primero será el ${shortDate(ruleDate({ day }, start))}.`;
+  }
+  if (view.formType === 'investment') {
+    text += ' Cada mes se apunta una compra por ese importe con el último precio que hayas confirmado; luego puedes poner el precio real y se recalcula la cantidad.';
+  }
+  hint.textContent = text;
+}
+
+/* Selectores de día y mes (propios, en lugar de los desplegables del sistema) */
+let openPicker = null; // 'day' | 'start' | null
+let pickerYear = null;
+
+function renderRepeatPickers() {
+  const day = parseInt($('#repeatDay').value, 10) || 1;
+  const start = isMonth($('#repeatStart').value) ? $('#repeatStart').value : todayStr().slice(0, 7);
+  const dayBtn = $('#repeatDayBtn'), startBtn = $('#repeatStartBtn');
+  dayBtn.textContent = `Día ${day}`;
+  startBtn.textContent = monthLabel(start);
+  dayBtn.classList.toggle('open', openPicker === 'day');
+  startBtn.classList.toggle('open', openPicker === 'start');
+  dayBtn.setAttribute('aria-expanded', String(openPicker === 'day'));
+  startBtn.setAttribute('aria-expanded', String(openPicker === 'start'));
+
+  const dayPanel = $('#dayPanel');
+  dayPanel.hidden = openPicker !== 'day' || $('#repeatDayRow').hidden;
+  if (!dayPanel.hidden) {
+    // Calendario real del mes de inicio: sus días exactos (febrero 28 o 29 en bisiesto) empezando en lunes
+    const dim = daysInMonth(start);
+    const offset = (strToDate(start + '-01').getDay() + 6) % 7;
+    const today = todayStr();
+    dayPanel.replaceChildren(...[
+      el('div', { class: 'pk-caption' }, monthLabel(start)),
+      el('div', { class: 'pk-grid days' },
+        ['L', 'M', 'X', 'J', 'V', 'S', 'D'].map((w) => el('span', { class: 'pk-wd' }, w)),
+        Array.from({ length: offset }, () => el('span')),
+        Array.from({ length: dim }, (_, i) => {
+          const ds = `${start}-${pad(i + 1)}`;
+          return el('button', {
+            type: 'button',
+            class: 'pk-btn' + (i + 1 === day ? ' active' : '') + (ds === today ? ' today' : ''),
+            'aria-label': `Día ${i + 1}`,
+            onclick: () => { $('#repeatDay').value = String(i + 1); openPicker = null; updateRepeatUI(); },
+          }, String(i + 1));
+        })),
+      day > 28
+        ? el('p', { class: 'pk-note' }, `En los meses que no tengan día ${day} se apuntará el último día del mes.`)
+        : null,
+    ].filter(Boolean));
+  }
+
+  const startPanel = $('#startPanel');
+  startPanel.hidden = openPicker !== 'start' || $('#repeatStartRow').hidden;
+  if (!startPanel.hidden) {
+    const y = pickerYear;
+    const thisMonth = todayStr().slice(0, 7);
+    const nav = (delta, label, text) => el('button', {
+      type: 'button', class: 'icon-btn', 'aria-label': label,
+      onclick: () => { pickerYear += delta; renderRepeatPickers(); },
+    }, text);
+    startPanel.replaceChildren(
+      el('div', { class: 'pk-year' }, nav(-1, 'Año anterior', '‹'), el('strong', {}, String(y)), nav(1, 'Año siguiente', '›')),
+      el('div', { class: 'pk-grid months' },
+        MONTHS_SHORT.map((label, i) => {
+          const ym = `${y}-${pad(i + 1)}`;
+          return el('button', {
+            type: 'button',
+            class: 'pk-btn' + (ym === start ? ' active' : '') + (ym === thisMonth ? ' today' : ''),
+            'aria-label': monthLabel(ym),
+            onclick: () => {
+              $('#repeatStart').value = ym;
+              const dim = daysInMonth(ym);
+              if ((parseInt($('#repeatDay').value, 10) || 1) > dim) $('#repeatDay').value = String(dim);
+              openPicker = null;
+              updateRepeatUI();
+            },
+          }, label);
+        })));
+  }
+}
+
+function togglePicker(which) {
+  openPicker = openPicker === which ? null : which;
+  if (openPicker === 'start') {
+    const v = $('#repeatStart').value;
+    pickerYear = Number((isMonth(v) ? v : todayStr()).slice(0, 4));
+  }
+  renderRepeatPickers();
+}
+
+function setRepeat(on) {
+  view.ruleMode = on;
+  $('#repeatToggle').checked = on;
+  if (on) {
+    // Por defecto repite el día y el mes de la fecha elegida
+    const d = isDate($('#dateInput').value) ? $('#dateInput').value : todayStr();
+    $('#repeatDay').value = String(Number(d.slice(8)));
+    $('#repeatStart').value = d.slice(0, 7);
+    if (view.formType === 'investment' && !$('#invAmount').value) {
+      const q = parseQty($('#invQty').value), p = parseAmount($('#invPrice').value);
+      if (q > 0 && p > 0) $('#invAmount').value = centsToInput(Math.round(q * p));
+    }
+  }
+  $('#formError').hidden = true;
+  updateRepeatUI();
+}
+
+/* ---------- Buscador de acciones / ETFs / criptos ---------- */
+
+const PLACEHOLDERS = {
+  stock: 'Busca una empresa o ticker',
+  etf: 'Busca un ETF',
+  crypto: 'Busca una criptomoneda',
+  other: 'Nombre (ej. fondo, oro…)',
+};
+const fold = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+
+let topCoins = null; // top 250 de CoinGecko (con logos), cacheado 7 días
+let topCoinsFailedAt = 0;
+const TOPCOINS_KEY = 'gastos-topcoins';
+async function loadTopCoins() {
+  if (topCoins) return topCoins;
+  let cached = null;
+  try { cached = JSON.parse(localStorage.getItem(TOPCOINS_KEY) || 'null'); } catch { /* caché dañada */ }
+  if (cached && Date.now() - cached.t < 7 * 86400000) return (topCoins = cached.list);
+  // Si falló hace poco, no se reintenta en cada pulsación
+  if (Date.now() - topCoinsFailedAt < 60000) throw new Error('sin conexión');
+  try {
+    const res = await fetchWithTimeout('https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=250&page=1');
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    if (!Array.isArray(data)) throw new Error('respuesta inesperada');
+    topCoins = data
+      .filter((c) => c && c.id && c.symbol && c.name)
+      .map((c) => ({ kind: 'crypto', id: c.id, symbol: String(c.symbol).toUpperCase(), name: String(c.name), logo: typeof c.image === 'string' ? c.image : '' }));
+    try { localStorage.setItem(TOPCOINS_KEY, JSON.stringify({ t: Date.now(), list: topCoins })); } catch { /* sin espacio */ }
+    return topCoins;
+  } catch (e) {
+    topCoinsFailedAt = Date.now();
+    // Sin conexión: mejor una lista caducada que ninguna
+    if (cached && Array.isArray(cached.list)) return (topCoins = cached.list);
+    throw e;
+  }
+}
+
+/** Lista base para un tipo de activo (sin conexión, las criptos salen sin logo). */
+function baseList(kind) {
+  if (kind === 'crypto') {
+    if (topCoins) return topCoins;
+    return MARKET_LIST.crypto.map(([symbol, name, id]) => ({ kind, id, symbol, name, logo: '' }));
+  }
+  if (kind === 'other') return [];
+  return MARKET_LIST[kind].map(([symbol, name]) => ({ kind, symbol, name, logo: tickerLogo(symbol) }));
+}
+
+/** Tus inversiones anteriores de ese tipo (aparecen primero). */
+function ownList(kind) {
+  const seen = new Set();
+  const out = [];
+  for (const b of [...buys()].reverse()) {
+    if (b.asset !== kind) continue;
+    const k = invKey(b);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    let item = { kind, symbol: b.symbol, name: b.name, logo: b.logo, own: true };
+    if (!b.symbol) {
+      // Compra antigua sin ticker: si está en la lista, se usa el de la lista (con su logo)
+      const hit = baseList(kind).find((it) => fold(it.name) === fold(b.name.trim()));
+      if (hit) item = { ...hit, own: true };
+    }
+    out.push(item);
+  }
+  return out;
+}
+
+/** Filtra por nombre o ticker; primero las coincidencias por el principio. */
+function filterItems(items, q) {
+  const fq = fold(q.trim());
+  if (!fq) return items;
+  const scored = [];
+  items.forEach((it, i) => {
+    const sym = fold(it.symbol || '');
+    const name = fold(it.name);
+    let score = -1;
+    if (sym === fq || sym.split('.')[0] === fq) score = 0;
+    else if (name.startsWith(fq)) score = 1;
+    else if (sym.startsWith(fq)) score = 2;
+    else if (name.split(/[\s(-]+/).some((w) => w.startsWith(fq))) score = 3;
+    else if (name.includes(fq) || sym.includes(fq)) score = 4;
+    if (score >= 0) scored.push({ it, score, i });
+  });
+  return scored.sort((a, b) => a.score - b.score || a.i - b.i).map((s) => s.it);
+}
+
+const itemKey = (it) => (it.id || it.symbol || it.name).toLowerCase();
+function mergeItems(...lists) {
+  const seen = new Set();
+  const out = [];
+  for (const it of lists.flat()) {
+    const k = itemKey(it);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push(it);
+  }
+  return out;
+}
+
+let searchTimer = null;
+let searchCtl = null;
+const remoteCache = new Map();
+
+/** Muestra el desplegable filtrado por lo que se ha escrito. */
+function openSuggest() {
+  if (view.readOnly) return;
+  const kind = view.invAsset;
+  const q = $('#invName').value;
+  const local = mergeItems(filterItems(ownList(kind), q), filterItems(baseList(kind), q)).slice(0, 80);
+  drawSuggest(local, { kind, q });
+
+  if (kind === 'crypto' && !topCoins) {
+    loadTopCoins()
+      .then(() => { if (!$('#invSuggest').hidden && view.invAsset === 'crypto') openSuggest(); })
+      .catch(() => {
+        // Sin internet: se queda la lista incluida (sin logos) y se avisa
+        if (!$('#invSuggest').hidden && view.invAsset === 'crypto' && !q.trim()) {
+          drawSuggest(local, { kind, q, offline: true });
+        }
+      });
+  }
+  // Criptos que no están en el top 250: búsqueda en CoinGecko
+  clearTimeout(searchTimer);
+  if (searchCtl) searchCtl.abort();
+  if (kind === 'crypto' && q.trim().length >= 2) {
+    const key = fold(q.trim());
+    if (remoteCache.has(key)) {
+      drawSuggest(mergeItems(local, remoteCache.get(key)).slice(0, 80), { kind, q });
+      return;
+    }
+    drawSuggest(local, { kind, q, loading: true });
+    searchTimer = setTimeout(async () => {
+      searchCtl = new AbortController();
+      try {
+        const res = await fetchWithTimeout(
+          `https://api.coingecko.com/api/v3/search?query=${encodeURIComponent(q.trim())}`,
+          { signal: searchCtl.signal }
+        );
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const data = await res.json();
+        const remote = (Array.isArray(data.coins) ? data.coins : [])
+          .filter((c) => c && c.id && c.symbol && c.name)
+          .slice(0, 25)
+          .map((c) => ({
+            kind: 'crypto', id: c.id, symbol: String(c.symbol).toUpperCase(), name: String(c.name),
+            logo: typeof (c.large || c.thumb) === 'string' ? c.large || c.thumb : '',
+          }));
+        remoteCache.set(key, remote);
+        if (!$('#invSuggest').hidden && $('#invName').value === q) {
+          drawSuggest(mergeItems(local, remote).slice(0, 80), { kind, q });
+        }
+      } catch (e) {
+        // Error de red, tiempo agotado o respuesta rara: se sigue con la lista local
+        if (!searchCtl.signal.aborted || e.name !== 'AbortError') {
+          if (!$('#invSuggest').hidden && $('#invName').value === q) drawSuggest(local, { kind, q, offline: true });
+        }
+      }
+    }, 350);
+  }
+}
+
+function drawSuggest(items, { kind, q, loading = false, offline = false }) {
+  const box = $('#invSuggest');
+  const rows = items.map((it) =>
+    el('button', {
+      type: 'button',
+      class: 'sug-row',
+      // pointerdown: se elige antes de que el campo pierda el foco
+      onpointerdown: (e) => { e.preventDefault(); pickItem(it); },
+    },
+      assetIcon({ asset: it.kind, logo: it.logo }, 'mini-icon'),
+      el('span', { class: 'sug-main' },
+        el('span', { class: 'sug-name' }, it.name),
+        el('span', { class: 'sug-sub' },
+          [it.symbol, it.kind === 'crypto' || !it.symbol ? '' : exchangeOf(it.symbol), it.own ? 'ya invertido' : '']
+            .filter(Boolean).join(' · ')))));
+
+  const notes = [];
+  if (loading) notes.push('Buscando más criptomonedas…');
+  if (offline) notes.push('Sin conexión: solo se muestran las de la lista.');
+  if (!items.length && !loading) {
+    notes.push(kind === 'other'
+      ? 'Escribe el nombre de tu inversión.'
+      : kind === 'crypto'
+        ? 'No se ha encontrado. Puedes dejar el nombre tal cual.'
+        : 'No está en la lista. Deja el nombre y escribe su ticker abajo para ver el logo (ej. SAN.MC, AAPL).');
+  }
+  box.replaceChildren(...rows, ...notes.map((n) => el('div', { class: 'sug-note' }, n)));
+  box.hidden = !rows.length && !notes.length;
+  if (!q.trim() && rows.length) box.prepend(el('div', { class: 'sug-note head' },
+    kind === 'crypto' ? (topCoins ? 'Las más grandes por capitalización' : 'Criptomonedas populares') : 'Escribe para filtrar'));
+}
+
+function closeSuggest() {
+  $('#invSuggest').hidden = true;
+  clearTimeout(searchTimer);
+  if (searchCtl) searchCtl.abort();
+}
+
+function pickItem(it) {
+  view.invPick = { symbol: it.symbol || '', name: it.name, logo: it.logo || '' };
+  $('#invName').value = it.name;
+  if (it.kind !== view.invAsset) setAsset(it.kind, true);
+  $('#invSymbol').value = it.kind === 'crypto' ? '' : it.symbol || '';
+  closeSuggest();
+  $('#invName').blur();
+  updatePickUI();
+}
+
+/** Logo / ticker que se guardarán con la compra según lo elegido o escrito. */
+function currentPick() {
+  const kind = view.invAsset;
+  if (view.invPick) return view.invPick;
+  const name = $('#invName').value.trim();
+  const sym = $('#invSymbol').value.trim().toUpperCase();
+  if ((kind === 'stock' || kind === 'etf') && sym) return { symbol: sym, name, logo: tickerLogo(sym) };
+  // Si ya compraste algo con ese nombre, se reutiliza su logo
+  const prev = buys().find((b) => b.asset === kind && b.name.toLowerCase() === name.toLowerCase());
+  return prev ? { symbol: prev.symbol, name, logo: prev.logo } : { symbol: '', name, logo: '' };
+}
+
+function updatePickUI() {
+  const kind = view.invAsset;
+  const p = currentPick();
+  $('#invLogo').replaceChildren(assetIcon({ asset: kind, logo: p.logo }, 'mini-icon'));
+  $('#invName').placeholder = PLACEHOLDERS[kind];
+  $('#tickerRow').hidden = !(kind === 'stock' || kind === 'etf');
+}
+
+function setAsset(asset, keepName = false) {
+  view.invAsset = asset;
+  setActive('#assetSeg', 'asset', asset);
+  if (!keepName) {
+    view.invPick = null;
+    $('#invName').value = '';
+    $('#invSymbol').value = '';
+    closeSuggest();
+    if (document.activeElement === $('#invName')) openSuggest();
+  }
+  updatePickUI();
+}
+
+function updateBuyTotal() {
+  const p = parseAmount($('#invPrice').value);
+  if (isRuleForm() && view.formType === 'investment') {
+    const a = parseAmount($('#invAmount').value);
+    $('#buyTotal').textContent = a > 0 && p > 0 ? '≈ ' + fmtApproxQty(a / p) : '—';
+    return;
+  }
+  const q = parseQty($('#invQty').value);
+  $('#buyTotal').textContent = q > 0 && p >= 0 ? fmt(Math.round(q * p)) : '—';
+}
+
+function renderLotList() {
+  const box = $('#lotList');
+
+  // Venta ya registrada: solo lectura
+  if (view.editingInvId) {
+    const op = invById(view.editingInvId);
+    const d = sellDetails(op);
+    box.replaceChildren(
+      ...d.lines.map((l) =>
+        el('div', { class: 'row lot static' },
+          assetIcon(l.buy, 'mini-icon'),
+          el('span', { class: 'lot-main' },
+            el('div', { class: 'tx-title' }, `${fmtQty(l.qty)} ${l.buy.name}`),
+            el('div', { class: 'tx-note' }, `Comprado el ${shortDate(l.buy.date)} a ${fmt(l.buy.price)}`)),
+          el('span', { class: 'tx-amount ' + (l.pnl < 0 ? 'neg' : l.pnl > 0 ? 'pos' : '') }, fmtSigned(l.pnl))))
+    );
+    return;
+  }
+
+  const date = isDate($('#dateInput').value) ? $('#dateInput').value : todayStr();
+  const lots = openLots(date);
+  for (const id of [...view.sellSel.keys()]) {
+    if (!lots.some((l) => l.buy.id === id)) view.sellSel.delete(id);
+  }
+  if (!lots.length) {
+    box.replaceChildren(el('div', { class: 'empty', style: 'padding:18px' },
+      'No tienes nada pendiente de vender en esa fecha. Registra antes una compra.'));
+    return;
+  }
+
+  const nodes = [];
+  let lastKey = null;
+  for (const l of lots) {
+    const k = invKey(l.buy);
+    if (k !== lastKey) {
+      const total = round8(lots.filter((x) => invKey(x.buy) === k).reduce((a, x) => a + x.remaining, 0));
+      nodes.push(el('div', { class: 'row lot-group' },
+        el('span', { class: 'lot-group-name' }, assetIcon(l.buy, 'mini-icon'), l.buy.name),
+        el('span', {}, `${fmtQty(total)} en cartera`)));
+      lastKey = k;
+    }
+    const id = l.buy.id;
+    const selected = view.sellSel.has(id);
+    nodes.push(
+      el('div', {
+        class: 'row lot' + (selected ? ' selected' : ''),
+        onclick: (e) => { if (e.target.tagName !== 'INPUT') toggleLot(l); },
+      },
+        el('span', { class: 'check', 'aria-hidden': 'true' }, selected ? '✓' : ''),
+        el('span', { class: 'lot-main' },
+          el('div', { class: 'tx-title' }, `${fmtQty(l.remaining)} ${l.buy.name}`),
+          el('div', { class: 'tx-note' }, `Compra del ${shortDate(l.buy.date)} a ${fmt(l.buy.price)}`)),
+        selected
+          ? el('input', {
+              class: 'lot-qty',
+              type: 'text',
+              inputmode: 'decimal',
+              value: view.sellSel.get(id),
+              'aria-label': 'Cantidad a vender',
+              oninput: (e) => { view.sellSel.set(id, e.target.value); updateSellPreview(); },
+            })
+          : null)
+    );
+  }
+  box.replaceChildren(...nodes);
+}
+
+function toggleLot(lot) {
+  const id = lot.buy.id;
+  if (view.sellSel.has(id)) {
+    view.sellSel.delete(id);
+  } else {
+    // Una venta es siempre de un mismo activo (un único precio de venta)
+    const key = invKey(lot.buy);
+    for (const otherId of [...view.sellSel.keys()]) {
+      const other = invById(otherId);
+      if (!other || invKey(other) !== key) view.sellSel.delete(otherId);
+    }
+    view.sellSel.set(id, qtyToInput(lot.remaining));
+  }
+  $('#formError').hidden = true;
+  renderLotList();
+  updateSellPreview();
+}
+
+function updateSellPreview() {
+  const box = $('#sellPreview');
+  if (view.editingInvId) {
+    const op = invById(view.editingInvId);
+    const d = sellDetails(op);
+    $('#sellPrice').value = centsToInput(op.price);
+    box.replaceChildren(...previewRows(d.proceeds, d.cost, d.pnl));
+    return;
+  }
+  const price = parseAmount($('#sellPrice').value);
+  let cost = 0, proceeds = 0, ok = view.sellSel.size > 0;
+  for (const [id, str] of view.sellSel) {
+    const buy = invById(id);
+    const q = parseQty(str);
+    if (!buy || !(q > 0)) { ok = false; continue; }
+    cost += Math.round(q * buy.price);
+    if (price >= 0) proceeds += Math.round(q * price);
+  }
+  if (!view.sellSel.size) {
+    box.replaceChildren(el('div', { class: 'muted-text' }, 'Selecciona arriba lo que vendes.'));
+  } else if (!(price >= 0) || !ok) {
+    box.replaceChildren(el('div', { class: 'muted-text' }, 'Indica la cantidad y el precio de venta para ver el resultado.'));
+  } else {
+    box.replaceChildren(...previewRows(proceeds, cost, proceeds - cost));
+  }
+}
+
+function previewRows(proceeds, cost, pnl) {
+  return [
+    el('div', { class: 'pnl-row' }, el('span', {}, 'Importe de la venta'), el('span', {}, fmt(proceeds))),
+    el('div', { class: 'pnl-row' }, el('span', {}, 'Coste de compra'), el('span', {}, fmt(cost))),
+    el('div', { class: 'pnl-row total' },
+      el('span', {}, pnl >= 0 ? 'Beneficio' : 'Pérdida'),
+      el('strong', { class: pnl < 0 ? 'neg' : pnl > 0 ? 'pos' : '' }, fmtSigned(pnl))),
+    el('div', { class: 'muted-text' }, pnl === 0
+      ? 'Sin beneficio ni pérdida: no se apunta nada en Ingresos.'
+      : `Se apuntará en Ingresos › Inversiones como ${fmtSigned(pnl)}.`),
+  ];
+}
+
+function setSheetDisabled(disabled) {
+  $$('#txForm input, #txForm select').forEach((i) => { i.disabled = disabled; });
+  $$('#opSeg button, #assetSeg button').forEach((b) => { b.disabled = disabled; });
+  $('#saveBtn').hidden = disabled;
+  $('#cancelBtn').textContent = disabled ? 'Cerrar' : 'Cancelar';
+}
+
+function resetSheet() {
+  view.editingId = null;
+  view.editingInvId = null;
+  view.readOnly = false;
+  view.invOp = 'buy';
+  view.invAsset = 'stock';
+  view.sellSel = new Map();
+  view.ruleMode = false;
+  view.editingRuleId = null;
+  view.autoQtyAmount = null;
+  view.editingSharedId = null;
+  openPicker = null;
+  $('#repeatToggle').checked = false;
+  $('#shareToggle').checked = false;
+  $('#saveBtn').textContent = 'Guardar';
+  setSheetDisabled(false);
+  $('#typeSeg').hidden = false;
+  $$('#typeSeg button').forEach((b) => { b.disabled = false; });
+  $('#invInfo').hidden = true;
+  $('#formError').hidden = true;
+  for (const id of ['#amountInput', '#invName', '#invSymbol', '#invQty', '#invPrice', '#invAmount', '#sellPrice', '#noteInput']) {
+    $(id).value = '';
+  }
+  view.invPick = null;
+  closeSuggest();
+}
+
+function openBackdrop() {
+  $('#backdrop').hidden = false;
+  document.body.style.overflow = 'hidden';
+}
+
+function openSheet(tx = null) {
+  const linked = tx && tx.sharedId && sharedById(tx.sharedId);
+  if (isLive(linked)) return openSharedItem(linked);
+  resetSheet();
+  view.editingId = tx ? tx.id : null;
+  view.formCat = tx ? tx.category : CATEGORIES.expense[0].id;
+  $('#sheetTitle').textContent = tx ? 'Editar movimiento' : 'Nuevo';
+  $('#amountInput').value = tx ? centsToInput(tx.amount) : '';
+  $('#dateInput').value = tx ? tx.date : defaultDate();
+  $('#noteInput').value = tx ? tx.note : '';
+  $('#deleteBtn').hidden = !tx;
+  $('#deleteBtn').textContent = 'Eliminar movimiento';
+  // Un gasto/ingreso existente no se puede convertir en inversión
+  $('#typeSeg [data-type="investment"]').disabled = !!tx;
+  if (tx && tx.recurringId) {
+    const r = ruleById(tx.recurringId);
+    $('#invInfo').textContent = r
+      ? 'Apuntado automáticamente por un fijo. Si lo cambias, solo cambia este mes; para cambiar los próximos, edítalo en la pestaña Fijos.'
+      : 'Apuntado automáticamente por un fijo que ya no existe.';
+    $('#invInfo').hidden = false;
+  }
+  setFormType(tx ? tx.type : 'expense');
+  if (view.readOnly) setSheetDisabled(true);
+  openBackdrop();
+  if (!tx) $('#amountInput').focus();
+}
+
+function openInvSheet(op) {
+  resetSheet();
+  view.editingInvId = op.id;
+  view.invOp = op.op;
+  view.invAsset = op.asset;
+  $('#typeSeg').hidden = true;
+  $('#dateInput').value = op.date;
+  $('#noteInput').value = op.note;
+  const info = $('#invInfo');
+  const del = $('#deleteBtn');
+
+  if (op.op === 'buy') {
+    $('#sheetTitle').textContent = 'Compra';
+    $('#invName').value = op.name;
+    $('#invSymbol').value = op.asset === 'crypto' ? '' : op.symbol;
+    view.invPick = op.symbol || op.logo ? { symbol: op.symbol, name: op.name, logo: op.logo } : null;
+    setActive('#assetSeg', 'asset', op.asset);
+    $('#invQty').value = qtyToInput(op.qty);
+    $('#invPrice').value = centsToInput(op.price);
+    const sold = isBuySold(op.id);
+    view.readOnly = sold;
+    del.hidden = sold;
+    del.textContent = 'Eliminar compra';
+    if (sold) {
+      info.textContent = 'Esta compra tiene ventas registradas. Para modificarla o borrarla, elimina antes esas ventas.';
+      info.hidden = false;
+    } else if (op.pending) {
+      view.autoQtyAmount = buyCost(op);
+      info.textContent = `Compra automática de tu inversión periódica (${fmt(view.autoQtyAmount)}). Pon el precio real al que se compró: la cantidad se recalcula sola para mantener el importe. Al guardar queda confirmada.`;
+      info.hidden = false;
+    } else if (op.recurringId) {
+      info.textContent = 'Compra apuntada automáticamente por una inversión periódica.';
+      info.hidden = false;
+    }
+  } else {
+    $('#sheetTitle').textContent = 'Venta';
+    view.readOnly = true;
+    del.hidden = false;
+    del.textContent = 'Eliminar venta';
+    info.textContent = 'Las ventas no se pueden editar. Si te has equivocado, elimínala (se borrará también su beneficio o pérdida de Ingresos) y regístrala de nuevo.';
+    info.hidden = false;
+  }
+  setFormType('investment');
+  setSheetDisabled(view.readOnly);
+  openBackdrop();
+}
+
+/** Hoja para crear (rule = null) o editar un fijo. */
+function openRuleSheet(rule = null) {
+  resetSheet();
+  view.ruleMode = true;
+  view.editingRuleId = rule ? rule.id : null;
+  $('#repeatToggle').checked = true;
+  $('#repeatDay').value = String(rule ? rule.day : 1);
+  $('#repeatStart').value = rule ? rule.start : todayStr().slice(0, 7);
+  $('#ruleActive').checked = rule ? rule.active : true;
+  $('#noteInput').value = rule ? rule.note : '';
+  $('#dateInput').value = defaultDate();
+  $('#deleteBtn').hidden = !rule;
+  $('#deleteBtn').textContent = 'Eliminar fijo';
+  view.formCat = CATEGORIES.expense[0].id;
+  let type = 'expense';
+  if (rule) {
+    type = rule.kind;
+    if (rule.kind === 'investment') {
+      view.invOp = 'buy';
+      view.invAsset = rule.asset;
+      setActive('#assetSeg', 'asset', rule.asset);
+      $('#invName').value = rule.name;
+      $('#invSymbol').value = rule.asset === 'crypto' ? '' : rule.symbol;
+      view.invPick = rule.symbol || rule.logo ? { symbol: rule.symbol, name: rule.name, logo: rule.logo } : null;
+      $('#invAmount').value = centsToInput(rule.amount);
+      $('#invPrice').value = centsToInput(rulePrice(rule));
+    } else {
+      view.formCat = rule.category;
+      $('#amountInput').value = centsToInput(rule.amount);
+      $('#shareToggle').checked = !!rule.shared && isLive(rule.shareId && sharedById(rule.shareId));
+    }
+    // Un fijo no cambia de tipo (gasto, ingreso o inversión)
+    $$('#typeSeg button').forEach((b) => { b.disabled = b.dataset.type !== rule.kind; });
+  }
+  setFormType(type);
+  $('#opSeg').hidden = true; // un fijo de inversión siempre es una compra
+  openBackdrop();
+}
+
+function closeSheet() {
+  $('#backdrop').hidden = true;
+  document.body.style.overflow = '';
+  document.activeElement && document.activeElement.blur();
+  resetSheet();
+}
+
+function showFormError(msg) {
+  const e = $('#formError');
+  e.textContent = msg;
+  e.hidden = false;
+}
+
+function submitForm(ev) {
+  ev.preventDefault();
+  if (view.readOnly) return;
+  if (view.editingSharedId) {
+    if (!saveSharedEdit()) return;
+    save();
+    closeSheet();
+    render();
+    return;
+  }
+  if (isRuleForm()) {
+    if (!saveRule($('#noteInput').value.trim().slice(0, 120))) return;
+    save();
+    closeSheet();
+    render();
+    return;
+  }
+  const date = $('#dateInput').value;
+  if (!isDate(date)) return showFormError('Elige una fecha.');
+  const note = $('#noteInput').value.trim().slice(0, 120);
+
+  if (view.formType === 'investment') {
+    if (view.invOp === 'buy' ? !saveBuy(date, note) : !saveSell(date, note)) return;
+  } else {
+    const amount = parseAmount($('#amountInput').value);
+    if (!(amount > 0)) return showFormError('Introduce un importe válido (por ejemplo 12,50).');
+    const data = { type: view.formType, amount, category: view.formCat, date, note };
+    if (view.editingId) {
+      const t = state.transactions.find((x) => x.id === view.editingId);
+      if (t) Object.assign(t, data);
+    } else {
+      const tx = { id: uid(), createdAt: Date.now(), ...data };
+      if (data.type === 'expense' && $('#shareToggle').checked) {
+        // Se apunta mi mitad; la otra mitad queda pendiente de que el otro perfil la acepte
+        const { mine, partner } = splitHalf(amount);
+        tx.amount = mine;
+        const item = newSharedItem({
+          kind: 'expense', total: amount, partnerAmount: partner, category: data.category, date, note, fromTxId: tx.id,
+        });
+        tx.sharedId = item.id;
+        saveShared();
+      }
+      state.transactions.push(tx);
+    }
+  }
+  save();
+  view.month = date.slice(0, 7); // muestra el mes de lo que se acaba de guardar
+  closeSheet();
+  render();
+}
+
+function saveBuy(date, note) {
+  const name = $('#invName').value.trim().slice(0, 40);
+  const qty = parseQty($('#invQty').value);
+  const price = parseAmount($('#invPrice').value);
+  if (!name) return showFormError('Escribe el nombre (por ejemplo Apple o Bitcoin).'), false;
+  if (!(qty > 0)) return showFormError('Introduce una cantidad válida (por ejemplo 10 o 0,05).'), false;
+  if (!(price > 0)) return showFormError('Introduce el precio por unidad.'), false;
+  const pick = currentPick();
+  const data = {
+    op: 'buy', asset: view.invAsset, name, qty, price, date, note,
+    symbol: (pick.symbol || '').toUpperCase().slice(0, 20),
+    logo: pick.logo || '',
+    pending: undefined, // al guardarla, una compra automática queda confirmada
+  };
+  if (view.editingInvId) {
+    const b = invById(view.editingInvId);
+    if (b) {
+      // Confirmar el precio real de una compra automática lo usa como referencia para las siguientes
+      const r = b.pending && b.recurringId && ruleById(b.recurringId);
+      if (r) r.price = price;
+      Object.assign(b, data);
+    }
+  } else {
+    state.investments.push({ id: uid(), createdAt: Date.now(), ...data });
+  }
+  return true;
+}
+
+function saveSell(date, note) {
+  if (!view.sellSel.size) return showFormError('Selecciona al menos una compra para vender.'), false;
+  const price = parseAmount($('#sellPrice').value);
+  if (!(price >= 0)) return showFormError('Introduce el precio de venta por unidad.'), false;
+  const available = new Map(openLots(date).map((l) => [l.buy.id, l]));
+  const lots = [];
+  for (const [id, str] of view.sellSel) {
+    const lot = available.get(id);
+    const q = parseQty(str);
+    if (!lot) return showFormError('Una de las compras seleccionadas no está disponible en esa fecha.'), false;
+    if (!(q > 0)) return showFormError('Revisa las cantidades a vender.'), false;
+    if (q > lot.remaining + 1e-9) {
+      return showFormError(`Solo te quedan ${fmtQty(lot.remaining)} de la compra del ${shortDate(lot.buy.date)}.`), false;
+    }
+    lots.push({ buyId: id, qty: q });
+  }
+  const first = invById(lots[0].buyId);
+  const op = {
+    id: uid(), op: 'sell', asset: first.asset, name: first.name, symbol: first.symbol, logo: first.logo,
+    date, price, lots, note, incomeId: null, createdAt: Date.now(),
+  };
+  const d = sellDetails(op);
+  if (d.pnl !== 0) {
+    const income = {
+      id: uid(),
+      type: 'income',
+      amount: d.pnl, // negativo si hay pérdida
+      category: 'inversiones',
+      date,
+      note: `Venta de ${fmtQty(d.qty)} ${op.name}`,
+      createdAt: Date.now(),
+      investmentId: op.id,
+    };
+    state.transactions.push(income);
+    op.incomeId = income.id;
+  }
+  state.investments.push(op);
+  return true;
+}
+
+function saveRule(note) {
+  const day = parseInt($('#repeatDay').value, 10);
+  const start = $('#repeatStart').value;
+  if (!(day >= 1 && day <= 31)) return showFormError('Elige el día del mes.'), false;
+  if (!isMonth(start)) return showFormError('Elige desde qué mes se apunta.'), false;
+  let data;
+  if (view.formType === 'investment') {
+    const name = $('#invName').value.trim().slice(0, 40);
+    const amount = parseAmount($('#invAmount').value);
+    const price = parseAmount($('#invPrice').value);
+    if (!name) return showFormError('Escribe el nombre (por ejemplo Apple o Bitcoin).'), false;
+    if (!(amount > 0)) return showFormError('Introduce el importe que inviertes cada mes.'), false;
+    if (!(price > 0)) return showFormError('Introduce un precio aproximado por unidad para calcular la cantidad.'), false;
+    const pick = currentPick();
+    data = {
+      kind: 'investment', asset: view.invAsset, name, amount, price,
+      symbol: (pick.symbol || '').toUpperCase().slice(0, 20),
+      logo: pick.logo || '',
+    };
+  } else {
+    const amount = parseAmount($('#amountInput').value);
+    if (!(amount > 0)) return showFormError('Introduce un importe válido (por ejemplo 12,50).'), false;
+    data = { kind: view.formType, amount, category: view.formCat };
+    data.shared = view.formType === 'expense' && $('#shareToggle').checked;
+  }
+  Object.assign(data, { day, start, note });
+
+  if (view.editingRuleId) {
+    const r = ruleById(view.editingRuleId);
+    if (!r) return true;
+    const wasActive = r.active;
+    Object.assign(r, data, { active: $('#ruleActive').checked });
+    if (r.active && !wasActive) {
+      // Al reanudar no se crean los meses que estuvo pausado
+      const prev = shiftMonth(todayStr().slice(0, 7), -1);
+      if (!r.lastMonth || r.lastMonth < prev) r.lastMonth = prev;
+    }
+    syncRuleShare(r);
+  } else {
+    const r = { id: uid(), createdAt: Date.now(), active: true, lastMonth: '', ...data };
+    state.recurring.push(r);
+    syncRuleShare(r);
+  }
+  applyRecurring();
+  return true;
+}
+
+async function deleteCurrent() {
+  if (view.editingSharedId) {
+    const i = sharedById(view.editingSharedId);
+    if (!await appConfirm(`Se borrará para ti y para ${partnerOf().name}, que recibirá un aviso.`,
+      { title: '¿Eliminar este gasto compartido?', ok: 'Eliminar', danger: true })) return;
+    cancelShared(i);
+  } else if (view.editingRuleId) {
+    if (!await appConfirm('Ya no se apuntará más. Los movimientos que ya creó se mantienen.',
+      { title: '¿Eliminar este fijo?', ok: 'Eliminar', danger: true })) return;
+    const r = ruleById(view.editingRuleId);
+    const rs = r && r.shareId && sharedById(r.shareId);
+    if (isLive(rs)) cancelShared(rs);
+    state.recurring = state.recurring.filter((x) => x.id !== view.editingRuleId);
+  } else if (view.editingInvId) {
+    const op = invById(view.editingInvId);
+    if (!op) return closeSheet();
+    if (op.op === 'buy' && isBuySold(op.id)) return; // protegido: tiene ventas
+    const ask = op.op === 'sell'
+      ? appConfirm('También se borrará su beneficio o pérdida de Ingresos.', { title: '¿Eliminar esta venta?', ok: 'Eliminar', danger: true })
+      : appConfirm('', { title: '¿Eliminar esta compra?', ok: 'Eliminar', danger: true });
+    if (!await ask) return;
+    state.investments = state.investments.filter((o) => o.id !== op.id);
+    state.transactions = state.transactions.filter((t) => t.investmentId !== op.id);
+  } else if (view.editingId) {
+    const t = state.transactions.find((x) => x.id === view.editingId);
+    const si = t && t.sharedId && sharedById(t.sharedId);
+    if (isLive(si)) {
+      if (!await appConfirm(`Se eliminará también para ${partnerOf().name}.`,
+        { title: '¿Eliminar este gasto compartido?', ok: 'Eliminar', danger: true })) return;
+      cancelShared(si);
+    } else if (!await appConfirm('', { title: '¿Eliminar este movimiento?', ok: 'Eliminar', danger: true })) return;
+    state.transactions = state.transactions.filter((x) => x.id !== view.editingId);
+  } else {
+    return;
+  }
+  save();
+  closeSheet();
+  render();
+}
+
+/* ---------- Exportar / importar ---------- */
+async function shareOrDownload(filename, content, mime) {
+  const file = new File([content], filename, { type: mime });
+  // En iPhone, el menú Compartir permite guardar en Archivos / iCloud Drive o enviarlo.
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file], title: filename });
+      return;
+    } catch (e) {
+      if (e.name === 'AbortError') return;
+    }
+  }
+  const url = URL.createObjectURL(file);
+  const a = el('a', { href: url, download: filename });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+function exportCsv() {
+  if (!state.transactions.length && !state.investments.length) return appAlert('Añade algún movimiento o inversión primero.', 'No hay datos para exportar');
+  const q = (s) => `"${String(s).replace(/"/g, '""')}"`;
+  const num = (c) => (c / 100).toFixed(2).replace('.', ',');
+  const lines = ['Fecha;Tipo;Categoría;Importe;Nota'];
+  const sorted = [...state.transactions].sort((a, b) => a.date.localeCompare(b.date));
+  for (const t of sorted) {
+    lines.push([
+      t.date,
+      t.type === 'expense' ? 'Gasto' : 'Ingreso',
+      q(catById(t.category).name),
+      num(t.type === 'expense' ? -t.amount : t.amount),
+      q(t.note),
+    ].join(';'));
+  }
+  if (state.investments.length) {
+    lines.push('', 'INVERSIONES (no cuentan como gasto)', 'Fecha;Operación;Tipo;Nombre;Cantidad;Precio unidad;Total;Resultado');
+    const inv = [...state.investments].sort((a, b) => a.date.localeCompare(b.date));
+    for (const o of inv) {
+      const d = o.op === 'sell' ? sellDetails(o) : null;
+      lines.push([
+        o.date,
+        o.op === 'buy' ? 'Compra' : 'Venta',
+        ASSETS[o.asset].name,
+        q(o.name),
+        String(o.op === 'buy' ? o.qty : d.qty).replace('.', ','),
+        num(o.price),
+        num(o.op === 'buy' ? buyCost(o) : d.proceeds),
+        d ? num(d.pnl) : '',
+      ].join(';'));
+    }
+  }
+  // BOM para que Excel reconozca las tildes
+  shareOrDownload(`gastos-${profile.id}-${todayStr()}.csv`, '﻿' + lines.join('\r\n'), 'text/csv');
+}
+
+function exportJson() {
+  shareOrDownload(
+    `gastos-copia-${profile.id}-${todayStr()}.json`,
+    JSON.stringify({ ...state, shared: shared.items, exportedAt: new Date().toISOString() }, null, 2),
+    'application/json'
+  );
+}
+
+async function importJson(file) {
+  try {
+    const raw = JSON.parse(await file.text());
+    const imported = normalize(raw);
+    const msg =
+      `La copia contiene ${imported.transactions.length} movimientos y ${imported.investments.length} operaciones de inversión. ` +
+      `Se reemplazarán los datos actuales del perfil ${profile.name}.`;
+    if (!await appConfirm(msg, { title: '¿Restaurar la copia?', ok: 'Restaurar', danger: true })) return;
+    state = imported;
+    // Los gastos compartidos de la copia que ya no estén se recuperan (sin duplicar)
+    if (Array.isArray(raw.shared)) {
+      const have = new Set(shared.items.map((i) => i.id));
+      const back = normalizeShared({ items: raw.shared }).items.filter((i) => !have.has(i.id));
+      shared.items.push(...back);
+      saveShared();
+    }
+    syncShared();
+    applyRecurring();
+    save();
+    render();
+    appAlert(`Los datos de ${profile.name} se han recuperado de la copia.`, 'Copia restaurada');
+  } catch (e) {
+    appAlert(e.message, 'No se pudo restaurar la copia');
+  }
+}
+
+/* ---------- Eventos ---------- */
+function bindEvents() {
+  $('#prevYear').addEventListener('click', () => { view.month = shiftMonth(view.month, -12); render(); });
+  $('#nextYear').addEventListener('click', () => { view.month = shiftMonth(view.month, 12); render(); });
+  $$('.tab-btn').forEach((b) =>
+    b.addEventListener('click', () => { view.tab = b.dataset.tab; render(); window.scrollTo(0, 0); })
+  );
+
+  $('#fab').addEventListener('click', () => {
+    openSheet();
+    // Desde Compartidos, el gasto nuevo ya viene marcado para compartir
+    if (view.tab === 'shared') { $('#shareToggle').checked = true; updateShareUI(); }
+  });
+  $('#shareToggle').addEventListener('change', updateShareUI);
+  $('#amountInput').addEventListener('input', updateShareUI);
+  $$('[data-bell]').forEach((b) => b.addEventListener('click', openNotifs));
+  $('#notifClose').addEventListener('click', () => closeNotifs());
+  $('#notifBackdrop').addEventListener('click', (e) => { if (e.target.id === 'notifBackdrop') closeNotifs(); });
+  // Cambiar de perfil = cerrar sesión (el otro perfil pide su contraseña)
+  $$('[data-profile-btn]').forEach((b) => b.addEventListener('click', lock));
+  $('#lockBtn').addEventListener('click', lock);
+  $('#lockBack').addEventListener('click', () => showLockChoose());
+  $('#loginForm').addEventListener('submit', cloudLogin);
+  $('#loginLocal').addEventListener('click', useWithoutCloud);
+  $('#cloudSignOut').addEventListener('click', cloudSignOut);
+  $('#cloudEnable').addEventListener('click', enableCloud);
+  $('#changePinBtn').addEventListener('click', () => {
+    $('#pinForm').hidden = !$('#pinForm').hidden;
+    $('#pinError').hidden = true;
+    if (!$('#pinForm').hidden) $('#pinOld').focus();
+  });
+  $('#pinForm').addEventListener('submit', changePin);
+  document.addEventListener('keydown', (e) => {
+    if ($('#lockScreen').hidden || !lockState.pick) return;
+    if (/^\d$/.test(e.key)) pinKey(e.key);
+    else if (e.key === 'Backspace') pinKey('del');
+    else if (e.key === 'Escape') showLockChoose();
+  });
+  $('#cancelBtn').addEventListener('click', closeSheet);
+  $('#backdrop').addEventListener('click', (e) => { if (e.target.id === 'backdrop') closeSheet(); });
+  $('#txForm').addEventListener('submit', submitForm);
+  $('#deleteBtn').addEventListener('click', deleteCurrent);
+  $$('#typeSeg button').forEach((b) => b.addEventListener('click', () => setFormType(b.dataset.type)));
+  $$('#opSeg button').forEach((b) => b.addEventListener('click', () => {
+    view.invOp = b.dataset.op;
+    $('#formError').hidden = true;
+    renderInvForm();
+  }));
+  $$('#assetSeg button').forEach((b) => b.addEventListener('click', () => setAsset(b.dataset.asset)));
+  $('#invQty').addEventListener('input', () => { view.autoQtyAmount = null; updateBuyTotal(); });
+  $('#invPrice').addEventListener('input', () => {
+    // Compra automática: se mantiene el importe y se recalcula la cantidad
+    const p = parseAmount($('#invPrice').value);
+    if (view.autoQtyAmount && p > 0) $('#invQty').value = qtyToInput(round8(view.autoQtyAmount / p));
+    updateBuyTotal();
+  });
+  $('#invAmount').addEventListener('input', updateBuyTotal);
+  $('#repeatToggle').addEventListener('change', (e) => setRepeat(e.target.checked));
+  $('#repeatDayBtn').addEventListener('click', () => togglePicker('day'));
+  $('#repeatStartBtn').addEventListener('click', () => togglePicker('start'));
+  $('#sellPrice').addEventListener('input', updateSellPreview);
+  // Buscador con desplegable
+  const nameInput = $('#invName');
+  nameInput.addEventListener('focus', openSuggest);
+  nameInput.addEventListener('input', () => {
+    if (view.invPick && nameInput.value !== view.invPick.name) {
+      // Se ha cambiado el nombre elegido: se olvida el ticker/logo de la lista
+      if ($('#invSymbol').value === view.invPick.symbol) $('#invSymbol').value = '';
+      view.invPick = null;
+    }
+    $('#formError').hidden = true;
+    openSuggest();
+    updatePickUI();
+  });
+  nameInput.addEventListener('blur', () => setTimeout(closeSuggest, 150));
+  nameInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); nameInput.blur(); }
+  });
+  let logoTimer;
+  $('#invSymbol').addEventListener('input', () => {
+    if (view.invPick && $('#invSymbol').value.trim().toUpperCase() !== view.invPick.symbol) view.invPick = null;
+    clearTimeout(logoTimer);
+    logoTimer = setTimeout(updatePickUI, 400); // espera a que termine de escribir el ticker
+  });
+  $('#dateInput').addEventListener('change', () => {
+    if (view.formType === 'investment' && view.invOp === 'sell' && !view.editingInvId) {
+      renderLotList();
+      updateSellPreview();
+    }
+  });
+  $('#amountInput').addEventListener('input', () => { $('#formError').hidden = true; });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#backdrop').hidden) closeSheet(); });
+
+  let resizeTimer;
+  window.addEventListener('resize', () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => { if (view.tab === 'year') renderYear(); }, 150);
+  });
+
+  $('#budgetInput').addEventListener('change', (e) => {
+    const v = e.target.value.trim();
+    const cents = v ? parseAmount(v) : 0;
+    if (Number.isNaN(cents)) {
+      appAlert('Escribe el importe con números, por ejemplo 1500 o 1.500,50.', 'Importe no válido');
+    } else {
+      state.settings.budget = cents;
+      save();
+    }
+    e.target.blur();
+    renderSettings();
+  });
+  $('#currencySelect').addEventListener('change', (e) => {
+    state.settings.currency = e.target.value;
+    save();
+    renderSettings();
+  });
+
+  $('#exportCsv').addEventListener('click', exportCsv);
+  $('#exportJson').addEventListener('click', exportJson);
+  $('#importJson').addEventListener('click', () => $('#importFile').click());
+  $('#importFile').addEventListener('change', (e) => {
+    const f = e.target.files && e.target.files[0];
+    if (f) importJson(f);
+    e.target.value = '';
+  });
+  $('#deleteAll').addEventListener('click', async () => {
+    if (!await appConfirm(`Se borrarán todos los movimientos, inversiones, fijos y ajustes del perfil ${profile.name}. No se puede deshacer.`,
+      { title: '¿Borrar todos los datos?', ok: 'Borrar todo', danger: true })) return;
+    state = defaultState();
+    save();
+    render();
+  });
+}
+
+/* ---------- Arranque ---------- */
+bindEvents();
+buildKeypad();
+cloudBoot(); // sincronización con la nube (si está configurada)
+lock(); // al arrancar siempre se pide el PIN (y, con la nube, la primera vez el email y la contraseña)
+
+// Si la app pasa más de 5 minutos en segundo plano, se bloquea otra vez.
+// Al volver (o al cambiar de día) se revisan los fijos del perfil abierto.
+const AUTO_LOCK_MS = 5 * 60 * 1000;
+let hiddenAt = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') { hiddenAt = Date.now(); return; }
+  if (profile && hiddenAt && Date.now() - hiddenAt > AUTO_LOCK_MS) { lock(); return; }
+  if (applyRecurring() && $('#backdrop').hidden) render();
+});
+setInterval(() => { if (applyRecurring() && $('#backdrop').hidden) render(); }, 60 * 60 * 1000);
+
+// Pide al navegador que no borre los datos por falta de espacio
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+
+// Funcionamiento sin conexión
+if ('serviceWorker' in navigator && window.isSecureContext) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch((e) => console.warn('SW no registrado', e));
+  });
+}

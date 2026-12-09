@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Mis Gastos</title>
+
+  <!-- iOS: comportamiento de app al añadirla a la pantalla de inicio -->
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Gastos">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+  <meta name="format-detection" content="telephone=no">
+
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar has-months" id="topbar">
+    <div class="year-row">
+      <button type="button" class="profile-btn" data-profile-btn aria-haspopup="menu"></button>
+      <div class="year-nav">
+        <button class="icon-btn" id="prevYear" aria-label="Año anterior">‹</button>
+        <h1 id="yearLabel">—</h1>
+        <button class="icon-btn" id="nextYear" aria-label="Año siguiente">›</button>
+      </div>
+      <button type="button" class="bell-btn" data-bell aria-label="Notificaciones"></button>
+    </div>
+    <div class="month-grid" id="monthGrid" role="tablist" aria-label="Mes"></div>
+  </header>
+  <header class="topbar title-only" id="settingsTitle" hidden>
+    <h1 id="pageTitle">Ajustes</h1>
+    <button type="button" class="bell-btn" data-bell aria-label="Notificaciones"></button>
+    <button type="button" class="profile-btn" data-profile-btn aria-haspopup="menu"></button>
+  </header>
+
+  <main>
+    <!-- Movimientos -->
+    <section class="tab" id="tab-list">
+      <div class="card summary" id="summary"></div>
+      <div id="invMonth"></div>
+      <div id="txList"></div>
+    </section>
+
+    <!-- Resumen mensual -->
+    <section class="tab" id="tab-stats" hidden>
+      <h2 class="stats-title" id="statsTitle"></h2>
+      <div class="card" id="statsKpis"></div>
+
+      <h2 class="section-title">Comparado con la media</h2>
+      <div class="card" id="statsCompare"></div>
+
+      <h2 class="section-title">Gastos por categoría</h2>
+      <div class="card" id="catBreakdown"></div>
+
+      <h2 class="section-title">Ingresos por categoría</h2>
+      <div class="card" id="incomeBreakdown"></div>
+
+      <h2 class="section-title">Mayores gastos del mes</h2>
+      <div class="card" id="topExpenses"></div>
+
+      <p class="footnote" id="avgFootnote"></p>
+    </section>
+
+    <!-- Resumen anual -->
+    <section class="tab" id="tab-year" hidden>
+      <h2 class="stats-title" id="yearTitle"></h2>
+      <div class="card" id="yearKpis"></div>
+
+      <h2 class="section-title">Ingresos y gastos por mes</h2>
+      <div class="card" id="yearChartMonths"></div>
+
+      <h2 class="section-title">Ahorro por mes</h2>
+      <div class="card" id="yearChartSavings"></div>
+
+      <h2 class="section-title">Gastos por categoría en el año</h2>
+      <div class="card" id="yearCats"></div>
+
+      <h2 class="section-title">Detalle por mes</h2>
+      <div class="card table-card" id="yearTable"></div>
+
+      <h2 class="section-title">Inversiones</h2>
+      <div class="card" id="yearInvest"></div>
+    </section>
+
+    <!-- Gastos, ingresos e inversiones fijos (se apuntan solos cada mes) -->
+    <section class="tab" id="tab-fixed" hidden>
+      <div class="card summary" id="fixedSummary"></div>
+      <div id="fixedLists"></div>
+      <p class="footnote">Se apuntan solos el día elegido de cada mes, la primera vez que abras la app ese día o después. Si borras uno de los movimientos creados, no se vuelve a crear. Pausar un fijo no crea los meses que pasen mientras está pausado.</p>
+    </section>
+
+    <!-- Gastos compartidos entre los dos perfiles -->
+    <section class="tab" id="tab-shared" hidden>
+      <div class="card summary" id="sharedBalance"></div>
+      <div id="sharedLists"></div>
+    </section>
+
+    <!-- Ajustes -->
+    <section class="tab" id="tab-settings" hidden>
+      <div class="card install-hint" id="installHint" hidden>
+        <strong>Instálala en tu iPhone</strong>
+        <p>En Safari pulsa <b>Compartir</b> <span aria-hidden="true">⬆︎</span> y luego <b>Añadir a pantalla de inicio</b>.</p>
+      </div>
+
+      <h2 class="section-title">Perfil</h2>
+      <div class="card list-group">
+        <div class="row profile-row" id="profileCurrent"></div>
+        <button class="row link" id="changePinBtn">Cambiar contraseña</button>
+        <button class="row link" id="lockBtn">Cerrar sesión y cambiar de perfil</button>
+      </div>
+      <form class="card list-group" id="pinForm" hidden novalidate>
+        <label class="row"><span>Contraseña actual</span>
+          <input id="pinOld" type="password" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="••••"></label>
+        <label class="row"><span>Nueva (4 cifras)</span>
+          <input id="pinNew" type="password" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="••••"></label>
+        <label class="row"><span>Repite la nueva</span>
+          <input id="pinNew2" type="password" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="••••"></label>
+        <button type="submit" class="row link" id="pinSave">Guardar contraseña</button>
+      </form>
+      <p class="form-error" id="pinError" hidden></p>
+      <p class="footnote">Cada perfil es privado: tiene sus propios movimientos, inversiones, fijos y ajustes, y para entrar hace falta su contraseña. Las copias de seguridad y el borrado son solo del perfil activo.</p>
+
+      <h2 class="section-title">Sincronización</h2>
+      <div class="card list-group" id="syncCard">
+        <div class="row"><span>Estado</span><span class="row-value" id="syncStatus"></span></div>
+        <div class="row" id="syncAccountRow" hidden><span>Cuenta</span><span class="row-value" id="syncAccount"></span></div>
+        <button class="row link" id="cloudEnable" hidden>Activar sincronización</button>
+        <button class="row link danger" id="cloudSignOut" hidden>Cerrar sesión en este iPhone</button>
+      </div>
+
+      <h2 class="section-title">General</h2>
+      <div class="card list-group">
+        <label class="row">
+          <span>Presupuesto mensual</span>
+          <input id="budgetInput" type="text" inputmode="decimal" placeholder="Sin límite" autocomplete="off">
+        </label>
+        <label class="row">
+          <span>Moneda</span>
+          <select id="currencySelect">
+            <option value="EUR">Euro (€)</option>
+            <option value="USD">Dólar (US$)</option>
+            <option value="GBP">Libra (£)</option>
+            <option value="MXN">Peso mexicano</option>
+            <option value="ARS">Peso argentino</option>
+            <option value="COP">Peso colombiano</option>
+            <option value="CLP">Peso chileno</option>
+          </select>
+        </label>
+      </div>
+
+      <h2 class="section-title">Datos</h2>
+      <div class="card list-group">
+        <button class="row link" id="exportCsv">Exportar a Excel (CSV)</button>
+        <button class="row link" id="exportJson">Crear copia de seguridad</button>
+        <button class="row link" id="importJson">Restaurar copia de seguridad</button>
+        <button class="row link danger" id="deleteAll">Borrar todos los datos</button>
+      </div>
+      <p class="footnote">Los datos se guardan solo en este dispositivo. Haz copias de seguridad de vez en cuando (por ejemplo, guárdalas en iCloud Drive desde el menú Compartir).</p>
+      <p class="footnote" id="statsFootnote"></p>
+      <input type="file" id="importFile" accept="application/json,.json" hidden>
+    </section>
+  </main>
+
+  <!-- Notificaciones de gastos compartidos -->
+  <div class="backdrop" id="notifBackdrop" hidden>
+    <div class="sheet notif-sheet" role="dialog" aria-modal="true" aria-labelledby="notifTitle">
+      <div class="sheet-header">
+        <span class="sheet-header-spacer"></span>
+        <h3 id="notifTitle">Notificaciones</h3>
+        <button type="button" class="text-btn strong" id="notifClose">Cerrar</button>
+      </div>
+      <div id="notifList"></div>
+    </div>
+  </div>
+
+  <!-- Pantalla de inicio: elegir perfil y contraseña -->
+  <div class="lock" id="lockScreen" role="dialog" aria-modal="true" aria-label="Elegir perfil">
+    <div class="lock-inner">
+      <div id="lockChoose">
+        <h1 class="lock-title">¿Quién eres?</h1>
+        <p class="lock-sub" id="lockChooseSub" hidden>Elige tu perfil. Tu cuenta quedará unida a él en todos tus dispositivos.</p>
+        <div class="lock-profiles" id="lockProfiles"></div>
+      </div>
+      <div id="lockLoading" hidden>
+        <div class="spinner" aria-hidden="true"></div>
+        <p class="lock-msg">Conectando…</p>
+      </div>
+      <div id="lockLogin" hidden>
+        <h1 class="lock-title">Inicia sesión</h1>
+        <p class="lock-sub">Con tu cuenta de Mis Gastos. Solo hace falta la primera vez en este iPhone; después entrarás con tu PIN.</p>
+        <form id="loginForm" class="card list-group login-card" novalidate>
+          <label class="row"><span>Email</span>
+            <input id="loginEmail" type="email" inputmode="email" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
+          <label class="row"><span>Contraseña</span>
+            <input id="loginPass" type="password" autocomplete="current-password"></label>
+          <button type="submit" hidden></button>
+        </form>
+        <p class="form-error" id="loginError" hidden></p>
+        <button type="submit" form="loginForm" class="btn accept wide" id="loginBtn">Entrar</button>
+        <button type="button" class="text-btn login-local" id="loginLocal">Usar sin sincronizar</button>
+      </div>
+      <div id="lockPin" hidden>
+        <button type="button" class="text-btn lock-back" id="lockBack">‹ Volver</button>
+        <div class="lock-who" id="lockWho"></div>
+        <p class="lock-msg" id="lockMsg">Introduce tu contraseña</p>
+        <div class="pin-dots" id="pinDots" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+        <div class="keypad" id="keypad"></div>
+      </div>
+    </div>
+  </div>
+
+  <button class="fab" id="fab" aria-label="Añadir movimiento">+</button>
+
+  <nav class="tabbar">
+    <button class="tab-btn active" data-tab="list"><span class="tab-icon">☰</span><span>Movimientos</span></button>
+    <button class="tab-btn" data-tab="stats"><span class="tab-icon">◔</span><span>Mes</span></button>
+    <button class="tab-btn" data-tab="year"><span class="tab-icon">▥</span><span>Anual</span></button>
+    <button class="tab-btn" data-tab="fixed"><span class="tab-icon">↻</span><span>Fijos</span></button>
+    <button class="tab-btn" data-tab="shared"><span class="tab-icon">⇆</span><span>Compartidos</span></button>
+    <button class="tab-btn" data-tab="settings"><span class="tab-icon">⚙︎</span><span>Ajustes</span></button>
+  </nav>
+
+  <!-- Hoja para añadir / editar -->
+  <div class="backdrop" id="backdrop" hidden>
+    <form class="sheet" id="txForm" novalidate>
+      <div class="sheet-header">
+        <button type="button" class="text-btn" id="cancelBtn">Cancelar</button>
+        <h3 id="sheetTitle">Nuevo movimiento</h3>
+        <button type="submit" class="text-btn strong" id="saveBtn">Guardar</button>
+      </div>
+
+      <div class="segmented" id="typeSeg">
+        <button type="button" data-type="expense" class="active">Gasto</button>
+        <button type="button" data-type="income">Ingreso</button>
+        <button type="button" data-type="investment">Inversión</button>
+      </div>
+
+      <!-- Gasto / ingreso -->
+      <div id="simplePanel">
+        <input id="amountInput" class="amount-input" type="text" inputmode="decimal" placeholder="0,00" autocomplete="off" aria-label="Importe">
+        <div class="cat-grid" id="catGrid"></div>
+      </div>
+
+      <!-- Inversión -->
+      <div id="invPanel" hidden>
+        <div class="segmented" id="opSeg">
+          <button type="button" data-op="buy" class="active">Compro</button>
+          <button type="button" data-op="sell">Vendo</button>
+        </div>
+
+        <div id="buyPanel">
+          <div class="segmented" id="assetSeg">
+            <button type="button" data-asset="stock" class="active">Acciones</button>
+            <button type="button" data-asset="etf">ETF</button>
+            <button type="button" data-asset="crypto">Cripto</button>
+            <button type="button" data-asset="other">Otros</button>
+          </div>
+          <div class="card list-group">
+            <label class="row search-row">
+              <span id="invLogo"></span>
+              <input id="invName" type="text" placeholder="Busca una empresa o ticker" maxlength="40"
+                     autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="done">
+            </label>
+          </div>
+          <div class="card suggest" id="invSuggest" hidden></div>
+          <div class="card list-group">
+            <label class="row" id="tickerRow">
+              <span>Ticker</span>
+              <input id="invSymbol" type="text" placeholder="Ej. AAPL, SAN.MC" maxlength="20"
+                     autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false">
+            </label>
+            <label class="row" id="invAmountRow" hidden>
+              <span>Importe cada mes</span>
+              <input id="invAmount" type="text" inputmode="decimal" placeholder="0,00" autocomplete="off">
+            </label>
+            <label class="row" id="qtyRow">
+              <span>Cantidad</span>
+              <input id="invQty" type="text" inputmode="decimal" placeholder="Ej. 10 o 0,05" autocomplete="off">
+            </label>
+            <label class="row">
+              <span id="priceLabel">Precio por unidad</span>
+              <input id="invPrice" type="text" inputmode="decimal" placeholder="0,00" autocomplete="off">
+            </label>
+            <div class="row total-row"><span id="buyTotalLabel">Total invertido</span><strong id="buyTotal">—</strong></div>
+          </div>
+        </div>
+
+        <div id="sellPanel" hidden>
+          <p class="sheet-hint" id="sellHint">Marca lo que vendes. Puedes vender solo una parte cambiando la cantidad.</p>
+          <div class="card list-group" id="lotList"></div>
+          <div class="card list-group">
+            <label class="row">
+              <span>Precio de venta por unidad</span>
+              <input id="sellPrice" type="text" inputmode="decimal" placeholder="0,00" autocomplete="off">
+            </label>
+          </div>
+          <div class="card pnl-preview" id="sellPreview"></div>
+        </div>
+      </div>
+
+      <p class="sheet-hint info" id="invInfo" hidden></p>
+
+      <!-- Compartir el gasto con el otro perfil -->
+      <div class="card list-group" id="shareCard" hidden>
+        <label class="row">
+          <span id="shareLabel">👥 Compartir</span>
+          <input id="shareToggle" type="checkbox" class="switch">
+        </label>
+      </div>
+      <p class="sheet-hint" id="shareHint" hidden></p>
+
+      <!-- Repetir cada mes -->
+      <div class="card list-group" id="repeatCard">
+        <label class="row" id="repeatToggleRow">
+          <span>🔁 Repetir cada mes</span>
+          <input id="repeatToggle" type="checkbox" class="switch">
+        </label>
+        <div class="row" id="repeatStartRow" hidden>
+          <span>Desde</span>
+          <button type="button" class="pill-btn" id="repeatStartBtn" aria-expanded="false"></button>
+          <input type="hidden" id="repeatStart">
+        </div>
+        <div class="picker" id="startPanel" hidden></div>
+        <div class="row" id="repeatDayRow" hidden>
+          <span>Día de cada mes</span>
+          <button type="button" class="pill-btn" id="repeatDayBtn" aria-expanded="false"></button>
+          <input type="hidden" id="repeatDay" value="1">
+        </div>
+        <div class="picker" id="dayPanel" hidden></div>
+        <label class="row" id="ruleActiveRow" hidden>
+          <span>Activo</span>
+          <input id="ruleActive" type="checkbox" class="switch">
+        </label>
+      </div>
+      <p class="sheet-hint" id="repeatHint" hidden></p>
+
+      <p class="form-error" id="formError" hidden></p>
+
+      <div class="card list-group">
+        <label class="row" id="dateRow">
+          <span>Fecha</span>
+          <input id="dateInput" type="date" required>
+        </label>
+        <label class="row">
+          <span>Nota</span>
+          <input id="noteInput" type="text" placeholder="Opcional" maxlength="120" autocomplete="off">
+        </label>
+      </div>
+
+      <button type="button" class="delete-btn" id="deleteBtn" hidden>Eliminar movimiento</button>
+    </form>
+  </div>
+
+  <script src="market-list.js"></script>
+  <script src="firebase-config.js"></script>
+  <script src="sync.js"></script>
+  <script src="app.js"></script>
+  <script type="module" src="cloud.js"></script>
+</body>
+</html>
