@@ -10,32 +10,53 @@ const STORAGE_KEY = 'gastos-app-v1';
 
 /* Perfiles: cada uno con sus propios datos. Jorge conserva la clave original (los datos ya existentes). */
 const PROFILES = [
-  { id: 'jorge', name: 'Jorge', key: STORAGE_KEY },
-  { id: 'ana', name: 'Ana', key: STORAGE_KEY + '-ana' },
+  { id: 'jorge', name: 'Jorge', key: STORAGE_KEY, emoji: '🐱' },
+  { id: 'ana', name: 'Ana', key: STORAGE_KEY + '-ana', emoji: '🐼' },
 ];
 let profile = null; // nadie ha entrado todavía: la app arranca bloqueada
 
 const CATEGORIES = {
+  // Los id de las que ya existían se mantienen para no perder los movimientos apuntados
   expense: [
-    { id: 'comida', name: 'Comida', icon: '🍽️', color: '#ff9500' },
     { id: 'super', name: 'Súper', icon: '🛒', color: '#34c759' },
     { id: 'transporte', name: 'Transporte', icon: '🚗', color: '#007aff' },
-    { id: 'casa', name: 'Casa', icon: '🏠', color: '#af52de' },
-    { id: 'facturas', name: 'Facturas', icon: '💡', color: '#ffcc00' },
-    { id: 'ocio', name: 'Ocio', icon: '🎉', color: '#ff2d55' },
-    { id: 'salud', name: 'Salud', icon: '💊', color: '#5ac8fa' },
+    { id: 'comida', name: 'Restaurante', icon: '🍽️', color: '#ff9500' },
+    { id: 'bar', name: 'Bar', icon: '🍺', color: '#c98a1b' },
+    { id: 'casa', name: 'Hogar', icon: '🏠', color: '#af52de' },
+    { id: 'electricidad', name: 'Electricidad', icon: '💡', color: '#ffcc00' },
+    { id: 'agua', name: 'Agua', icon: '💧', color: '#32ade6' },
+    { id: 'internet', name: 'Internet', icon: '📶', color: '#5e5ce6' },
+    { id: 'deporte', name: 'Deporte', icon: '🏋️', color: '#00c7be' },
+    { id: 'comunidad', name: 'Comunidad', icon: '🏢', color: '#7d8b99' },
+    { id: 'subscripciones', name: 'Subscripciones', icon: '📺', color: '#e0389a' },
     { id: 'ropa', name: 'Ropa', icon: '👕', color: '#a2845e' },
-    { id: 'viajes', name: 'Viajes', icon: '✈️', color: '#5856d6' },
+    { id: 'electronica', name: 'Electrónica', icon: '💻', color: '#0a7ea4' },
+    { id: 'ocio', name: 'Ocio', icon: '🎉', color: '#ff2d55' },
+    { id: 'loteria', name: 'Lotería', icon: '🍀', color: '#2fa84f' },
+    { id: 'libreria', name: 'Librería', icon: '📚', color: '#8b5cf6' },
+    { id: 'salud', name: 'Salud', icon: '💊', color: '#e5484d' },
+    { id: 'estetica', name: 'Estética', icon: '💅', color: '#f472b6' },
+    { id: 'viajes', name: 'Viajes', icon: '✈️', color: '#4f6bed' },
+    { id: 'regalos', name: 'Regalos', icon: '🎁', color: '#f43f5e' },
     { id: 'otros', name: 'Otros', icon: '📦', color: '#8e8e93' },
   ],
   income: [
     { id: 'nomina', name: 'Nómina', icon: '💼', color: '#34c759' },
+    { id: 'flexible', name: 'Retribución flexible', icon: '🎫', color: '#ff9f0a' },
     { id: 'extra', name: 'Extra', icon: '💰', color: '#30b0c7' },
     { id: 'inversiones', name: 'Inversiones', icon: '📊', color: '#5856d6' },
     { id: 'otros-ing', name: 'Otros', icon: '📥', color: '#8e8e93' },
   ],
 };
-const ALL_CATS = [...CATEGORIES.expense, ...CATEGORIES.income];
+/** Categorías retiradas: sus movimientos se siguen viendo, pero no se eligen para nuevos. */
+const LEGACY_CATS = {
+  expense: [{ id: 'facturas', name: 'Facturas', icon: '📄', color: '#ffcc00' }],
+  income: [],
+};
+/** Categorías que se pueden elegir (y la retirada que tenga el movimiento que se edita). */
+const pickableCats = (type, current) =>
+  [...CATEGORIES[type], ...LEGACY_CATS[type].filter((c) => c.id === current)];
+const ALL_CATS = [...CATEGORIES.expense, ...CATEGORIES.income, ...LEGACY_CATS.expense, ...LEGACY_CATS.income];
 const catById = (id) =>
   ALL_CATS.find((c) => c.id === id) || { id, name: id, icon: '❔', color: '#8e8e93' };
 
@@ -575,7 +596,7 @@ function applyRecurring() {
 }
 
 /* ---------- Perfiles ---------- */
-const avatar = (p, cls = 'avatar') => el('span', { class: cls, 'data-p': p.id, 'aria-hidden': 'true' }, p.name[0]);
+const avatar = (p, cls = 'avatar') => el('span', { class: cls, 'data-p': p.id, 'aria-hidden': 'true' }, p.emoji);
 
 function renderProfileUI() {
   document.documentElement.dataset.profile = profile ? profile.id : '';
@@ -1410,10 +1431,14 @@ function renderSummary() {
   const box = $('#summary');
   box.replaceChildren(
     el('div', { class: 'balance-label' }, `Balance de ${monthName(view.month).toLowerCase()}`),
-    el('div', { class: 'balance ' + (balance < 0 ? 'neg' : '') }, fmt(balance)),
+    el('div', { class: 'balance ' + (balance < 0 ? 'neg' : 'pos') }, fmt(balance)),
     el('div', { class: 'split' },
-      el('div', {}, el('small', {}, 'Gastos'), el('strong', { class: 'neg' }, fmt(expense))),
-      el('div', {}, el('small', {}, 'Ingresos'), el('strong', { class: 'pos' }, fmt(income)))
+      el('div', {},
+        el('span', { class: 'split-ico out', 'aria-hidden': 'true' }, '↓'),
+        el('span', {}, el('small', {}, 'Gastos'), el('strong', {}, fmt(expense)))),
+      el('div', {},
+        el('span', { class: 'split-ico in', 'aria-hidden': 'true' }, '↑'),
+        el('span', {}, el('small', {}, 'Ingresos'), el('strong', {}, fmt(income))))
     )
   );
 
@@ -1491,9 +1516,9 @@ function renderList() {
   // Dos listas separadas: gastos a la izquierda, ingresos a la derecha
   const column = (type, title, emptyText) => {
     const items = list.filter((t) => t.type === type);
-    return el('div', { class: 'tx-col' },
+    return el('div', { class: 'tx-col ' + type },
       el('div', { class: 'tx-col-head' },
-        el('span', {}, title),
+        el('span', { class: 'tx-col-title' }, el('i', { 'aria-hidden': 'true' }), title),
         el('span', { class: 'count' }, String(items.length))),
       items.length
         ? el('div', { class: 'tx-col-list' }, items.map(miniTxRow))
@@ -1526,7 +1551,7 @@ function miniTxRow(t) {
     el('div', { class: 'mini-top' },
       linked && linked.logo
         ? assetIcon(linked, 'mini-icon')
-        : el('span', { class: 'mini-icon', style: `background:${cat.color}26` }, cat.icon),
+        : el('span', { class: 'mini-icon', style: `--c:${cat.color}` }, cat.icon),
       el('span', { class: 'mini-cat' }, cat.name)),
     el('div', {
       class: 'mini-amount ' + (t.type === 'income' ? (signed < 0 ? 'neg' : 'pos') : ''),
@@ -2047,16 +2072,32 @@ function setFormType(type) {
   const amount = $('#amountInput');
   amount.classList.toggle('expense', type === 'expense');
   amount.classList.toggle('income', type === 'income');
-  if (!CATEGORIES[type].some((c) => c.id === view.formCat)) view.formCat = CATEGORIES[type][0].id;
+  if (!pickableCats(type, view.formCat).some((c) => c.id === view.formCat)) view.formCat = CATEGORIES[type][0].id;
   renderCatGrid();
 }
 
+/**
+ * Columnas de la rejilla de categorías para que todas las filas queden completas:
+ * el mayor divisor del número de categorías que deje botones de al menos 60 px.
+ */
+function catColumns(n) {
+  const avail = Math.min(window.innerWidth, 640) - 32; // ancho útil de la hoja
+  for (let c = n; c > 1; c--) {
+    if (n % c === 0 && (avail - 8 * (c - 1)) / c >= 60) return c;
+  }
+  return 0;
+}
+
 function renderCatGrid() {
-  $('#catGrid').replaceChildren(
-    ...CATEGORIES[view.formType].map((c) =>
+  const grid = $('#catGrid');
+  const cols = catColumns(CATEGORIES[view.formType].length);
+  grid.style.gridTemplateColumns = cols ? `repeat(${cols}, minmax(0, 1fr))` : '';
+  grid.classList.toggle('wide', cols > 0 && cols <= 3); // pocas columnas: botones en horizontal
+  grid.replaceChildren(
+    ...pickableCats(view.formType, view.formCat).map((c) =>
       el('button', {
         type: 'button',
-        class: 'cat-btn' + (c.id === view.formCat ? ' active' : ''),
+        class: 'cat-btn' + (c.id === view.formCat ? ' active' : '') + (c.name.length > 12 ? ' long' : ''),
         disabled: view.readOnly,
         onclick: () => { view.formCat = c.id; renderCatGrid(); },
       },
