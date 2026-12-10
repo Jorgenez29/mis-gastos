@@ -39,6 +39,8 @@ const FIREBASE_BASE = `https://www.gstatic.com/firebasejs/${FIREBASE_VERSION}`;
       onAuth: (cb) => authMod.onAuthStateChanged(auth, (u) => cb(u ? { uid: u.uid, email: u.email } : null)),
       signIn: async (email, password) => { await authMod.signInWithEmailAndPassword(auth, email, password); },
       signOut: () => authMod.signOut(auth),
+      /** Corta y vuelve a abrir la conexión: iOS la deja colgada tras estar en segundo plano. */
+      async reconnect() { await fs.disableNetwork(db); await fs.enableNetwork(db); },
       async getDoc(path) {
         const snap = await fs.getDoc(ref(path));
         return snap.exists() ? snap.data() : null;

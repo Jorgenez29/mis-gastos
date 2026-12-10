@@ -86,7 +86,7 @@ function cloudBoot() {
     if (!cloud.backend) { cloud.failed = true; cloud.status = 'error'; }
     onCloudAuthKnown();
   }, 8000);
-  window.addEventListener('online', () => { if (profile && cloud.user && !cloud.live) cloudStart(); renderSyncStatus(); });
+  window.addEventListener('online', () => { cloudResume(); renderSyncStatus(); });
   window.addEventListener('offline', renderSyncStatus);
 }
 
@@ -350,6 +350,34 @@ function afterRemoteChange() {
   cloudPushNow();
   render();
   if (!$('#notifBackdrop').hidden) renderNotifs();
+  else if (hasNewNotifs() && $('#backdrop').hidden && !document.querySelector('.dialog-backdrop, .dialog')) openNotifs();
+}
+
+/** Claves de los avisos pendientes: cambian si llega uno nuevo (o un evento nuevo en uno que ya estaba). */
+function notifKeys() {
+  const { actions, infos } = myNotifications();
+  return new Set([
+    ...actions.map((i) => `a:${i.id}:${(i.proposal && i.proposal.at) || i.createdAt}`),
+    ...infos.map((i) => `i:${i.id}:${i.eventAt}`),
+  ]);
+}
+/** ¿Ha llegado algún aviso que no estuviera ya? (y anota los actuales como conocidos) */
+function hasNewNotifs() {
+  const now = notifKeys();
+  const prev = cloud.knownNotifs || new Set();
+  cloud.knownNotifs = now;
+  return [...now].some((k) => !prev.has(k));
+}
+
+/**
+ * Al volver a la app (o recuperar internet): iOS suele dejar colgada la conexión mientras la app
+ * está en segundo plano, y los cambios del otro no llegarían hasta reiniciarla. Se reconecta.
+ */
+function cloudResume() {
+  if (!profile || !cloud.user || !cloud.backend) return;
+  if (!cloud.live) { cloudStart(); return; }
+  if (cloud.hold || !navigator.onLine || !cloud.backend.reconnect) return;
+  cloud.backend.reconnect().catch((e) => console.warn('No se pudo reconectar', e));
 }
 
 function cloudGoLive() {
@@ -359,6 +387,7 @@ function cloudGoLive() {
   applyRecurring();
   cloudPushNow(); // sube lo que estuviera pendiente (shared locales, fijos…)
   render();
+  cloud.knownNotifs = notifKeys();
   if (!$('#notifBackdrop').hidden) renderNotifs(); // con los datos recién llegados
   else if (myNotifications().actions.length && $('#backdrop').hidden) openNotifs();
 }

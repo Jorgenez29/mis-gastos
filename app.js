@@ -3344,11 +3344,29 @@ function fitViewport() {
   const root = document.documentElement.style;
   root.setProperty('--vv-h', vv.height + 'px');
   root.setProperty('--vv-top', vv.offsetTop + 'px');
-  const a = document.activeElement;
-  if (a && a.closest && a.closest('.sheet') && a.matches('input, textarea')) {
-    requestAnimationFrame(() => a.scrollIntoView({ block: 'nearest' }));
-  }
+  revealFocused();
 }
+
+/**
+ * Deja el campo en el que se escribe a la vista, entre la cabecera fija del panel y el teclado.
+ * Solo desplaza el panel: mover la página entera (scrollIntoView) hacía que iOS la descolocara.
+ */
+function revealFocused() {
+  const a = document.activeElement;
+  if (!a || !a.closest || !a.matches('input, textarea')) return;
+  const sheet = a.closest('.sheet');
+  if (!sheet) return;
+  const vv = window.visualViewport;
+  const header = sheet.querySelector('.sheet-header');
+  const box = sheet.getBoundingClientRect();
+  const top = (header ? header.getBoundingClientRect().bottom : box.top) + 8;
+  const bottom = Math.min(box.bottom, vv ? vv.offsetTop + vv.height : innerHeight) - 12;
+  const r = a.getBoundingClientRect();
+  if (r.top < top) sheet.scrollTop -= top - r.top;
+  else if (r.bottom > bottom) sheet.scrollTop += Math.min(r.bottom - bottom, r.top - top);
+}
+// Al tocar un campo, el teclado tarda en abrirse: se comprueba al momento y cuando ya está fuera
+document.addEventListener('focusin', () => { setTimeout(revealFocused, 50); setTimeout(revealFocused, 350); setTimeout(revealFocused, 700); });
 if (window.visualViewport) {
   visualViewport.addEventListener('resize', fitViewport);
   visualViewport.addEventListener('scroll', fitViewport);
@@ -3366,6 +3384,7 @@ const AUTO_LOCK_MS = 5 * 60 * 1000;
 let hiddenAt = 0;
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') { hiddenAt = Date.now(); return; }
+  if (typeof cloudResume === 'function') cloudResume(); // que lleguen ya los cambios del otro
   if (profile && hiddenAt && Date.now() - hiddenAt > AUTO_LOCK_MS) { lock(); return; }
   if (applyRecurring() && $('#backdrop').hidden) render();
 });

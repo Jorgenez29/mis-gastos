@@ -1256,3 +1256,6 @@ body.locked { overflow: hidden; }
 .cat-grid.wide .cat-btn { padding: 10px 6px 9px; font-size: 13px; }
 .cat-grid.wide .cat-btn.long { font-size: 12px; letter-spacing: 0; }
 .cat-grid.wide .cat-btn .cat-icon { width: 36px; height: 36px; font-size: 19px; }
+
+/* El desplazamiento del panel no arrastra la página de detrás */
+.sheet { overscroll-behavior: contain; }
