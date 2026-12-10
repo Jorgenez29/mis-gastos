@@ -425,7 +425,7 @@ const view = {
   ruleMode: false, // "Repetir cada mes" activado en la hoja
   editingRuleId: null, // fijo que se edita
   editingSharedId: null, // gasto compartido que se modifica (propuesta al otro)
-  autoQtyAmount: null, // compra automática: importe fijo para recalcular la cantidad al cambiar el precio
+  buyOrder: [], // compra: los dos últimos campos escritos (qty, price, total); el tercero se calcula
 };
 
 const txOfMonth = (ym) => state.transactions.filter((t) => t.date.startsWith(ym));
@@ -2493,14 +2493,29 @@ function setAsset(asset, keepName = false) {
 }
 
 function updateBuyTotal() {
-  const p = parseAmount($('#invPrice').value);
-  if (isRuleForm() && view.formType === 'investment') {
+  const invRule = isRuleForm() && view.formType === 'investment';
+  $('#invTotal').hidden = invRule;
+  $('#buyTotal').hidden = !invRule;
+  if (invRule) {
+    const p = parseAmount($('#invPrice').value);
     const a = parseAmount($('#invAmount').value);
     $('#buyTotal').textContent = a > 0 && p > 0 ? '≈ ' + fmtApproxQty(a / p) : '—';
-    return;
   }
+}
+
+/** Cantidad, precio y total: con dos de ellos (los últimos que se han escrito) se calcula el tercero. */
+function onBuyField(field) {
+  const order = view.buyOrder.filter((f) => f !== field);
+  order.push(field);
+  view.buyOrder = order.slice(-2);
+  if (view.buyOrder.length < 2) return;
+  const target = ['qty', 'price', 'total'].find((f) => !view.buyOrder.includes(f));
   const q = parseQty($('#invQty').value);
-  $('#buyTotal').textContent = q > 0 && p >= 0 ? fmt(Math.round(q * p)) : '—';
+  const p = parseAmount($('#invPrice').value);
+  const t = parseAmount($('#invTotal').value);
+  if (target === 'total') $('#invTotal').value = q > 0 && p > 0 ? centsToInput(Math.round(q * p)) : '';
+  if (target === 'qty') $('#invQty').value = t > 0 && p > 0 ? qtyToInput(round8(t / p)) : '';
+  if (target === 'price') $('#invPrice').value = t > 0 && q > 0 ? centsToInput(Math.round(t / q)) : '';
 }
 
 function renderLotList() {
@@ -2644,7 +2659,7 @@ function resetSheet() {
   view.sellSel = new Map();
   view.ruleMode = false;
   view.editingRuleId = null;
-  view.autoQtyAmount = null;
+  view.buyOrder = [];
   view.editingSharedId = null;
   openPicker = null;
   $('#repeatToggle').checked = false;
@@ -2655,7 +2670,7 @@ function resetSheet() {
   $$('#typeSeg button').forEach((b) => { b.disabled = false; });
   $('#invInfo').hidden = true;
   $('#formError').hidden = true;
-  for (const id of ['#amountInput', '#invName', '#invSymbol', '#invQty', '#invPrice', '#invAmount', '#sellPrice', '#noteInput']) {
+  for (const id of ['#amountInput', '#invName', '#invSymbol', '#invQty', '#invPrice', '#invTotal', '#invAmount', '#sellPrice', '#noteInput']) {
     $(id).value = '';
   }
   view.invPick = null;
@@ -2713,6 +2728,8 @@ function openInvSheet(op) {
     setActive('#assetSeg', 'asset', op.asset);
     $('#invQty').value = qtyToInput(op.qty);
     $('#invPrice').value = centsToInput(op.price);
+    $('#invTotal').value = centsToInput(buyCost(op));
+    view.buyOrder = ['qty', 'price'];
     const sold = isBuySold(op.id);
     view.readOnly = sold;
     del.hidden = sold;
@@ -2721,8 +2738,8 @@ function openInvSheet(op) {
       info.textContent = 'Esta compra tiene ventas registradas. Para modificarla o borrarla, elimina antes esas ventas.';
       info.hidden = false;
     } else if (op.pending) {
-      view.autoQtyAmount = buyCost(op);
-      info.textContent = `Compra automática de tu inversión periódica (${fmt(view.autoQtyAmount)}). Pon el precio real al que se compró: la cantidad se recalcula sola para mantener el importe. Al guardar queda confirmada.`;
+      view.buyOrder = ['total', 'price']; // se mantiene el importe y se recalcula la cantidad
+      info.textContent = `Compra automática de tu inversión periódica (${fmt(buyCost(op))}). Pon el precio real al que se compró: la cantidad se recalcula sola para mantener el importe. Al guardar queda confirmada.`;
       info.hidden = false;
     } else if (op.recurringId) {
       info.textContent = 'Compra apuntada automáticamente por una inversión periódica.';
@@ -3138,13 +3155,9 @@ function bindEvents() {
     renderInvForm();
   }));
   $$('#assetSeg button').forEach((b) => b.addEventListener('click', () => setAsset(b.dataset.asset)));
-  $('#invQty').addEventListener('input', () => { view.autoQtyAmount = null; updateBuyTotal(); });
-  $('#invPrice').addEventListener('input', () => {
-    // Compra automática: se mantiene el importe y se recalcula la cantidad
-    const p = parseAmount($('#invPrice').value);
-    if (view.autoQtyAmount && p > 0) $('#invQty').value = qtyToInput(round8(view.autoQtyAmount / p));
-    updateBuyTotal();
-  });
+  $('#invQty').addEventListener('input', () => onBuyField('qty'));
+  $('#invPrice').addEventListener('input', () => { onBuyField('price'); updateBuyTotal(); });
+  $('#invTotal').addEventListener('input', () => onBuyField('total'));
   $('#invAmount').addEventListener('input', updateBuyTotal);
   $('#repeatToggle').addEventListener('change', (e) => setRepeat(e.target.checked));
   $('#repeatDayBtn').addEventListener('click', () => togglePicker('day'));
