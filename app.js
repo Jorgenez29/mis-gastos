@@ -1024,9 +1024,9 @@ function notifCard(i) {
   const cat = catById(i.category);
   const isRule = i.kind === 'rule';
   const months = isRule ? shared.items.filter((o) => o.ruleShareId === i.id && o.status === 'pending').length : 0;
-  const respond = (accept) => {
+  const respond = async (accept) => {
     const cur = sharedById(i.id); // puede haber llegado una versión más nueva de la nube
-    if (cur) respondShared(cur, accept);
+    if (cur) await withSharedGuard(() => respondShared(cur, accept));
     renderNotifs();
     render();
   };
@@ -1136,7 +1136,7 @@ async function openSharedItem(i) {
     if (r) return openRuleSheet(r); // quien paga el fijo lo modifica desde su fijo
     if (await appConfirm(`Solo ${profName(i.from)} puede modificarlo, porque es quien lo paga. Si dejas de compartirlo, lo ya apuntado se mantiene.`,
       { title: '¿Dejar de compartir este fijo?', ok: 'Dejar de compartir', danger: true })) {
-      cancelShared(i);
+      await withSharedGuard(() => cancelShared(i));
       render();
     }
     return;
@@ -1183,14 +1183,15 @@ function saveSharedEdit() {
     total, partnerAmount: splitHalf(total).partner, category: view.formCat, date,
     note: $('#noteInput').value.trim().slice(0, 120),
   };
+  let result = true;
   if (i.status === 'pending' && i.from === profile.id) {
     Object.assign(i, ch); // aún no aceptado: el otro verá ya la versión nueva
   } else if (proposeChange(i, ch)) {
-    appAlert(`${partnerOf().name} recibirá una notificación para aceptarlo o rechazarlo. Mientras tanto, el gasto se queda como estaba.`, 'Cambio enviado');
+    result = 'proposed';
   }
   syncShared();
   saveShared();
-  return true;
+  return result;
 }
 
 function proposalCard(i) {
@@ -1211,9 +1212,9 @@ function proposalCard(i) {
   if ('day' in p && p.day !== i.day) line('Día', `día ${i.day}`, `día ${p.day}`);
   if (p.category !== i.category) line('Categoría', catById(i.category).name, cat.name);
   if ((p.note || '') !== (i.note || '')) line('Nota', i.note || '—', p.note || '—');
-  const respond = (accept) => {
+  const respond = async (accept) => {
     const cur = sharedById(i.id);
-    if (cur) respondProposal(cur, accept);
+    if (cur) await withSharedGuard(() => respondProposal(cur, accept));
     renderNotifs();
     render();
   };
@@ -1268,7 +1269,7 @@ function sharedRow(i) {
     if (i.kind === 'settle') {
       if (i.createdBy === me && i.status !== 'cancelled') {
         appConfirm(`${partnerOf().name} recibirá un aviso y el saldo volverá a como estaba.`, { title: '¿Borrar este pago?', ok: 'Borrar', danger: true })
-          .then((yes) => { if (yes) { cancelShared(i); render(); } });
+          .then(async (yes) => { if (yes) { await withSharedGuard(() => cancelShared(i)); render(); } });
       }
       return;
     }
@@ -2810,19 +2811,25 @@ function showFormError(msg) {
   e.hidden = false;
 }
 
-function submitForm(ev) {
+async function submitForm(ev) {
   ev.preventDefault();
   if (view.readOnly) return;
   if (view.editingSharedId) {
-    if (!saveSharedEdit()) return;
-    save();
+    let result = false;
+    const done = await withSharedGuard(() => { result = saveSharedEdit(); if (result) save(); });
+    if (!result) return; // falta algún dato: el formulario sigue abierto
     closeSheet();
     render();
+    if (done && result === 'proposed') {
+      appAlert(`${partnerOf().name} recibirá una notificación para aceptarlo o rechazarlo. Mientras tanto, el gasto se queda como estaba.`, 'Cambio enviado');
+    }
     return;
   }
   if (isRuleForm()) {
-    if (!saveRule($('#noteInput').value.trim().slice(0, 120))) return;
-    save();
+    let ok = false;
+    const note = $('#noteInput').value.trim().slice(0, 120);
+    await withSharedGuard(() => { ok = saveRule(note); if (ok) save(); });
+    if (!ok) return;
     closeSheet();
     render();
     return;
@@ -2981,14 +2988,24 @@ async function deleteCurrent() {
     const i = sharedById(view.editingSharedId);
     if (!await appConfirm(`Se borrará para ti y para ${partnerOf().name}, que recibirá un aviso.`,
       { title: '¿Eliminar este gasto compartido?', ok: 'Eliminar', danger: true })) return;
-    cancelShared(i);
+    await withSharedGuard(() => { cancelShared(i); save(); });
+    closeSheet();
+    render();
+    return;
   } else if (view.editingRuleId) {
     if (!await appConfirm('Ya no se apuntará más. Los movimientos que ya creó se mantienen.',
       { title: '¿Eliminar este fijo?', ok: 'Eliminar', danger: true })) return;
-    const r = ruleById(view.editingRuleId);
-    const rs = r && r.shareId && sharedById(r.shareId);
-    if (isLive(rs)) cancelShared(rs);
-    state.recurring = state.recurring.filter((x) => x.id !== view.editingRuleId);
+    const id = view.editingRuleId;
+    await withSharedGuard(() => {
+      const r = ruleById(id);
+      const rs = r && r.shareId && sharedById(r.shareId);
+      if (isLive(rs)) cancelShared(rs);
+      state.recurring = state.recurring.filter((x) => x.id !== id);
+      save();
+    });
+    closeSheet();
+    render();
+    return;
   } else if (view.editingInvId) {
     const op = invById(view.editingInvId);
     if (!op) return closeSheet();
@@ -3005,7 +3022,15 @@ async function deleteCurrent() {
     if (isLive(si)) {
       if (!await appConfirm(`Se eliminará también para ${partnerOf().name}.`,
         { title: '¿Eliminar este gasto compartido?', ok: 'Eliminar', danger: true })) return;
-      cancelShared(si);
+      const id = view.editingId;
+      await withSharedGuard(() => {
+        cancelShared(si);
+        state.transactions = state.transactions.filter((x) => x.id !== id);
+        save();
+      });
+      closeSheet();
+      render();
+      return;
     } else if (!await appConfirm('', { title: '¿Eliminar este movimiento?', ok: 'Eliminar', danger: true })) return;
     state.transactions = state.transactions.filter((x) => x.id !== view.editingId);
   } else {

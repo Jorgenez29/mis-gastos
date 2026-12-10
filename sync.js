@@ -34,6 +34,7 @@ const cloud = {
 };
 
 const cloudMode = () => cloud.configured && !cloud.localOnly;
+window.CLOUD_DELETE = Object.freeze({ deleteField: true }); // marca para borrar un campo en la nube
 
 /** JSON con las claves ordenadas, para comparar objetos sin que importe el orden. */
 function stableJson(v) {
@@ -315,6 +316,7 @@ async function cloudStart() {
 
 function onRemoteList(k, name, docs) {
   if (!profile || !cloud.synced) return;
+  if (cloud.hold) { cloud.deferred[k] = docs; return; } // a mitad de un cambio protegido: se aplica luego
   // Se validan igual que una copia importada
   const data = { transactions: state.transactions, investments: state.investments, recurring: state.recurring, settings: state.settings };
   data[name] = docs;
@@ -327,8 +329,9 @@ function onRemoteList(k, name, docs) {
 
 function onRemoteShared(docs) {
   if (!profile || !cloud.synced) return;
+  if (cloud.hold) { cloud.deferred.shared = docs; return; }
   const items = normalizeShared({ items: docs }).items;
-  cloud.synced.shared = new Map(items.map((i) => [i.id, stableJson(i)]));
+  cloud.synced.shared = new Map(items.map((i) => [i.id, plainCopy(i)]));
   // La primera vez en este iPhone se suben los compartidos que solo estaban aquí
   const flag = `gastos-nube-compartidos-${cloud.user.uid}`;
   if (!localStorage.getItem(flag)) {
@@ -382,17 +385,146 @@ function diffOps(ops, path, map, list) {
 function cloudPushNow(force = false) {
   if (!cloudMode() || !profile || !cloud.user || !cloud.backend || !cloud.synced) return;
   if (!cloud.live && !force) return;
+  if (cloud.hold) return; // un cambio protegido en curso: se sube al terminar
   const base = `users/${cloud.user.uid}`;
   const ops = [];
   for (const [k, name] of Object.entries(CLOUD_COLS)) diffOps(ops, `${base}/${k}`, cloud.synced[k], state[name]);
   const me = profile.id;
-  diffOps(ops, 'shared', cloud.synced.shared, shared.items.filter((i) => i.from === me || i.to === me));
+  if (!cloud.hold) {
+    for (const op of sharedOps()) { ops.push(op); applySharedOp(op); }
+  }
   const s = stableJson(state.settings);
   if (cloud.live && cloud.synced.settings !== s) {
     ops.push({ type: 'set', path: `${base}/meta/main`, data: { initialized: true, profile: me, settings: plainCopy(state.settings) } });
     cloud.synced.settings = s;
   }
   if (ops.length) cloud.backend.commit(ops);
+}
+
+/* ---------- Gastos compartidos: cambios campo a campo y protegidos ----------
+ * Cada gasto compartido es un documento que pueden tocar los dos. Para no pisarse:
+ *  - Solo se suben los campos que han cambiado (si uno marca un aviso como visto y el otro
+ *    acepta a la vez, se guardan las dos cosas).
+ *  - Responder, modificar o eliminar pasa por withSharedGuard: en el servidor se comprueba
+ *    que nadie lo haya cambiado mientras tanto; si no, no se aplica y se avisa.
+ */
+const sharedCore = (o) => stableJson({ ...o, seen: null }); // lo que importa (sin "visto")
+
+function sharedDelta(item, base) {
+  const path = `shared/${item.id}`;
+  const cur = plainCopy(item);
+  if (!base) return { type: 'set', path, data: cur };
+  const f = {};
+  for (const k of new Set([...Object.keys(cur), ...Object.keys(base)])) {
+    if (k === 'id') continue;
+    if (k === 'seen') {
+      const a = cur.seen || {}, b = base.seen || {};
+      for (const who of new Set([...Object.keys(a), ...Object.keys(b)])) {
+        if (a[who] !== b[who]) f[`seen.${who}`] = who in a ? a[who] : window.CLOUD_DELETE;
+      }
+    } else if (!(k in cur)) {
+      f[k] = window.CLOUD_DELETE;
+    } else if (stableJson(cur[k]) !== stableJson(base[k])) {
+      f[k] = cur[k];
+    }
+  }
+  return Object.keys(f).length ? { type: 'update', path, fields: f } : null;
+}
+
+/** Cambios en mis gastos compartidos respecto a lo último que hay en la nube. */
+function sharedOps() {
+  const me = profile.id;
+  const ops = [];
+  for (const i of shared.items) {
+    if (i.from !== me && i.to !== me) continue;
+    const op = sharedDelta(i, cloud.synced.shared.get(i.id));
+    if (op) ops.push(op);
+  }
+  return ops;
+}
+
+/** Anota en la copia de "lo que hay en la nube" un cambio ya enviado. */
+function applySharedOp(op) {
+  const id = op.path.slice('shared/'.length);
+  if (op.type === 'set') return cloud.synced.shared.set(id, plainCopy(op.data));
+  const o = plainCopy(cloud.synced.shared.get(id) || { id });
+  for (const [k, v] of Object.entries(op.fields)) {
+    if (k.startsWith('seen.')) {
+      o.seen = o.seen || {};
+      if (v === window.CLOUD_DELETE) delete o.seen[k.slice(5)]; else o.seen[k.slice(5)] = v;
+    } else if (v === window.CLOUD_DELETE) delete o[k];
+    else o[k] = plainCopy(v);
+  }
+  cloud.synced.shared.set(id, o);
+}
+
+function sharedConflict() {
+  const e = new Error('conflict');
+  e.code = 'conflict';
+  return e;
+}
+
+/**
+ * Ejecuta un cambio en gastos compartidos (responder, modificar, eliminar) comprobando en la
+ * nube que nadie lo ha cambiado a la vez. Si choca o no hay conexión, se deshace y se avisa.
+ * Sin nube se aplica directamente. Devuelve true si el cambio se ha hecho.
+ */
+async function withSharedGuard(action) {
+  if (!(cloudMode() && cloud.user && cloud.backend && cloud.synced)) { action(); return true; }
+  if (cloud.hold) return false; // ya hay uno en curso (p. ej. doble toque)
+  const other = partnerOf().name;
+  const noNet = async () => {
+    await appAlert(`Para responder, modificar o eliminar un gasto compartido hace falta conexión a internet. Así ${other} y tú no os pisáis los cambios.`, 'Sin conexión');
+    return false;
+  };
+  if (!cloud.live || !navigator.onLine) return noNet();
+
+  const before = { state: plainCopy(state), shared: plainCopy(shared) };
+  cloud.hold = true;
+  cloud.deferred = {};
+  let ops = [];
+  try {
+    action();
+    ops = sharedOps();
+    const checks = ops.filter((o) => o.type === 'update');
+    const bases = checks.map((o) => sharedCore(cloud.synced.shared.get(o.path.slice('shared/'.length))));
+    if (ops.length) {
+      await cloud.backend.transact(checks.map((o) => o.path), (docs) => {
+        docs.forEach((d, n) => {
+          const server = d && normalizeShared({ items: [d] }).items[0];
+          if (!server || sharedCore(server) !== bases[n]) throw sharedConflict();
+        });
+        return ops;
+      });
+      ops.forEach(applySharedOp);
+    }
+  } catch (e) {
+    // No se ha hecho nada: se vuelve a como estaba y se aplica lo que haya llegado de la nube
+    state = before.state;
+    shared = before.shared;
+    saveLocalOnly();
+    saveSharedLocalOnly();
+    const deferred = cloud.deferred;
+    cloud.hold = false;
+    cloud.deferred = null;
+    for (const [k, name] of Object.entries(CLOUD_COLS)) if (deferred[k]) onRemoteList(k, name, deferred[k]);
+    if (deferred.shared) onRemoteShared(deferred.shared);
+    render();
+    if (!$('#notifBackdrop').hidden) renderNotifs();
+    if (e && e.code === 'conflict') {
+      await appAlert(`${other} acaba de cambiar este gasto compartido. Revisa cómo ha quedado y, si hace falta, vuelve a intentarlo.`, 'Se ha cruzado un cambio');
+      return false;
+    }
+    console.warn('Cambio compartido no aplicado', e);
+    return noNet();
+  }
+  const deferred = cloud.deferred;
+  cloud.hold = false;
+  cloud.deferred = null;
+  // Si se escribió algo, la nube manda enseguida la versión nueva; si no, se aplica lo recibido
+  if (!ops.length && deferred.shared) onRemoteShared(deferred.shared);
+  cloudPushNow(); // mis movimientos (mi parte, etc.)
+  return true;
 }
 
 /* ---------- Estado en Ajustes ---------- */
