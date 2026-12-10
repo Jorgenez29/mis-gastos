@@ -3149,6 +3149,7 @@ function exportJson() {
 async function importJson(file) {
   try {
     const raw = JSON.parse(await file.text());
+    if (raw && raw.kind === 'mis-gastos-import') return importMerge(raw);
     const imported = normalize(raw);
     const msg =
       `La copia contiene ${imported.transactions.length} movimientos y ${imported.investments.length} operaciones de inversión. ` +
@@ -3170,6 +3171,38 @@ async function importJson(file) {
   } catch (e) {
     appAlert(e.message, 'No se pudo restaurar la copia');
   }
+}
+
+/**
+ * Importación de movimientos desde otra herramienta (p. ej. hojas de Numbers):
+ * se AÑADEN a los datos actuales sin borrar nada, y los que ya estaban (mismo id)
+ * se saltan, así que importar dos veces el mismo archivo no duplica.
+ */
+async function importMerge(raw) {
+  // El archivo indica de quién son los movimientos: solo se importa en ese perfil
+  if (raw.profile && raw.profile !== profile.id) {
+    const who = (PROFILES.find((p) => p.id === raw.profile) || {}).name || raw.profile;
+    appAlert(`Estos movimientos son de ${who}. Entra con el perfil de ${who} para importarlos.`, 'Perfil equivocado');
+    return;
+  }
+  const incoming = normalize({ transactions: raw.transactions || [] }).transactions;
+  const have = new Set(state.transactions.map((t) => t.id));
+  const fresh = incoming.filter((t) => !have.has(t.id));
+  const dup = incoming.length - fresh.length;
+  if (!fresh.length) {
+    appAlert(`Los ${incoming.length} movimientos de este archivo ya estaban en la app.`, 'Nada que importar');
+    return;
+  }
+  const exp = fresh.filter((t) => t.type === 'expense').reduce((a, t) => a + t.amount, 0);
+  const inc = fresh.filter((t) => t.type === 'income').reduce((a, t) => a + t.amount, 0);
+  const msg = `Se añadirán ${fresh.length} movimientos a ${profile.name}` + (raw.source ? ` (${raw.source})` : '') +
+    `: ${fmt(exp)} de gastos y ${fmt(inc)} de ingresos.` +
+    (dup ? ` ${dup} ya estaban y se saltan.` : '') + ' Lo que ya tienes no se toca.';
+  if (!await appConfirm(msg, { title: '¿Importar movimientos?', ok: 'Importar' })) return;
+  state.transactions.push(...fresh);
+  save();
+  render();
+  appAlert(`${fresh.length} movimientos añadidos.`, 'Importación hecha');
 }
 
 /* ---------- Eventos ---------- */
