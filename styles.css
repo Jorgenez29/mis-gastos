@@ -319,6 +319,10 @@ main {
 .backdrop {
   position: fixed;
   inset: 0;
+  /* ocupa solo la parte visible (por encima del teclado de iOS) */
+  top: var(--vv-top, 0px);
+  bottom: auto;
+  height: var(--vv-h, 100%);
   background: rgba(0, 0, 0, 0.4);
   z-index: 50;
   display: flex;
@@ -907,3 +911,27 @@ body.locked { overflow: hidden; }
 }
 @keyframes spin { to { transform: rotate(360deg); } }
 .row-value { color: var(--muted); text-align: right; font-size: 15px; }
+
+/* ---------- Botones Cancelar / Guardar de la hoja ---------- */
+.sheet-header #cancelBtn,
+.sheet-header #saveBtn {
+  min-width: 92px;
+  height: 36px;
+  padding: 0 16px;
+  border-radius: 18px;
+  font-size: 16px;
+  font-weight: 600;
+  transition: transform .1s, filter .1s;
+}
+.sheet-header #cancelBtn {
+  background: var(--fill);
+  color: var(--text);
+}
+.sheet-header #saveBtn {
+  background: var(--accent);
+  color: #fff;
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.sheet-header #cancelBtn:active,
+.sheet-header #saveBtn:active { transform: scale(.95); filter: brightness(.92); }
+.sheet-header #saveBtn:disabled { opacity: .5; box-shadow: none; }

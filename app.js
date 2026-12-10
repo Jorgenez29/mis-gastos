@@ -2115,7 +2115,7 @@ function updateRepeatUI() {
   $('#repeatDayRow').hidden = !rule;
   $('#repeatStartRow').hidden = !rule;
   $('#ruleActiveRow').hidden = !view.editingRuleId;
-  $('#dateRow').hidden = rule;
+  $('#dateCard').hidden = rule;
   renderRepeatPickers();
   if (!view.editingId && !view.editingInvId && !view.editingSharedId) {
     $('#sheetTitle').textContent = view.editingRuleId ? 'Editar fijo' : rule ? 'Nuevo fijo' : 'Nuevo';
@@ -3224,6 +3224,25 @@ function bindEvents() {
 }
 
 /* ---------- Arranque ---------- */
+/* iOS no encoge la pantalla al sacar el teclado: se ajustan las hojas al hueco visible
+   para que el importe (y el campo que se está escribiendo) no queden escondidos. */
+function fitViewport() {
+  const vv = window.visualViewport;
+  if (!vv) return;
+  const root = document.documentElement.style;
+  root.setProperty('--vv-h', vv.height + 'px');
+  root.setProperty('--vv-top', vv.offsetTop + 'px');
+  const a = document.activeElement;
+  if (a && a.closest && a.closest('.sheet') && a.matches('input, textarea')) {
+    requestAnimationFrame(() => a.scrollIntoView({ block: 'nearest' }));
+  }
+}
+if (window.visualViewport) {
+  visualViewport.addEventListener('resize', fitViewport);
+  visualViewport.addEventListener('scroll', fitViewport);
+  fitViewport();
+}
+
 bindEvents();
 buildKeypad();
 cloudBoot(); // sincronización con la nube (si está configurada)

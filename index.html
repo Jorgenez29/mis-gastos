@@ -305,6 +305,13 @@
 
       <p class="sheet-hint info" id="invInfo" hidden></p>
 
+      <div class="card list-group">
+        <label class="row">
+          <span>Nota</span>
+          <input id="noteInput" type="text" placeholder="Opcional" maxlength="120" autocomplete="off" enterkeyhint="done">
+        </label>
+      </div>
+
       <!-- Compartir el gasto con el otro perfil -->
       <div class="card list-group" id="shareCard" hidden>
         <label class="row">
@@ -341,14 +348,10 @@
 
       <p class="form-error" id="formError" hidden></p>
 
-      <div class="card list-group">
+      <div class="card list-group" id="dateCard">
         <label class="row" id="dateRow">
           <span>Fecha</span>
           <input id="dateInput" type="date" required>
-        </label>
-        <label class="row">
-          <span>Nota</span>
-          <input id="noteInput" type="text" placeholder="Opcional" maxlength="120" autocomplete="off">
         </label>
       </div>
 
