@@ -230,6 +230,15 @@ function fmt(cents) {
     useGrouping: 'always', // 1.245,61 € (por defecto es-ES no separa los miles con 4 cifras)
   }).format(cents / 100);
 }
+/** Importe sin céntimos, para huecos estrechos: 37.058 € */
+function fmtRound(cents) {
+  return new Intl.NumberFormat('es-ES', {
+    style: 'currency',
+    currency: state.settings.currency || 'EUR',
+    useGrouping: 'always',
+    maximumFractionDigits: 0,
+  }).format(Math.round(cents / 100));
+}
 /** Importe con signo explícito: +12,00 € / −12,00 € */
 const fmtSigned = (cents) => (cents > 0 ? '+' : cents < 0 ? '−' : '') + fmt(Math.abs(cents));
 /** Para ejes de gráficos: 1,5k / 800 */
@@ -433,6 +442,7 @@ let state = defaultState(); // se cargan los datos del perfil al entrar con su c
 const view = {
   tab: 'list',
   month: todayStr().slice(0, 7),
+  yearMode: 'year', // pestaña Anual: year (un año) | global (todos)
   // hoja de edición
   editingId: null, // movimiento (gasto/ingreso) que se edita
   editingInvId: null, // operación de inversión que se consulta / edita
@@ -1385,6 +1395,10 @@ function render() {
   const titled = view.tab in TITLES;
   $('#topbar').hidden = titled;
   $('#monthGrid').hidden = view.tab === 'year';
+  // En el resumen global no hay año que elegir
+  const global = view.tab === 'year' && view.yearMode === 'global';
+  for (const id of ['#prevYear', '#nextYear']) $(id).style.visibility = global ? 'hidden' : '';
+  if (global) $('#yearLabel').textContent = 'Global';
   $('#settingsTitle').hidden = !titled;
   $('#pageTitle').textContent = TITLES[view.tab] || '';
   $('#fab').hidden = view.tab === 'settings';
@@ -1812,7 +1826,140 @@ const tipRow = (swatchCls, label, value) =>
     el('strong', {}, value));
 
 /* ---------- Resumen anual ---------- */
+/** Totales de cada año con algún gasto o ingreso, del más antiguo al más reciente. */
+function yearsData() {
+  const byYear = new Map();
+  for (const t of state.transactions) {
+    const y = t.date.slice(0, 4);
+    if (!byYear.has(y)) byYear.set(y, []);
+    byYear.get(y).push(t);
+  }
+  return [...byYear.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([y, list]) => ({ y, ...totals(list) }));
+}
+
+/**
+ * Medias por año. Solo cuentan los años terminados (el actual, a medias, las bajaría);
+ * si todavía no hay ninguno, se usa lo que haya.
+ */
+function yearAverages(years) {
+  const done = years.filter((d) => d.y < todayStr().slice(0, 4));
+  const base = done.length ? done : years;
+  if (!base.length) return null;
+  const avg = (k) => Math.round(base.reduce((a, d) => a + d[k], 0) / base.length);
+  const first = base[0].y, last = base[base.length - 1].y;
+  return {
+    income: avg('income'), expense: avg('expense'), balance: avg('balance'),
+    label: base.length === 1 ? `en ${first}` : base.length === 2 ? `${first} y ${last}` : `${first}–${last}`,
+  };
+}
+
+/** Gastos por categoría en barras horizontales, de mayor a menor. */
+function categoryBars(txs, emptyMsg) {
+  const byCat = new Map();
+  let total = 0;
+  for (const t of txs) {
+    if (t.type !== 'expense') continue;
+    byCat.set(t.category, (byCat.get(t.category) || 0) + t.amount);
+    total += t.amount;
+  }
+  const rows = [...byCat.entries()].sort((a, b) => b[1] - a[1]);
+  if (!rows.length) return [el('div', { class: 'empty', style: 'padding:16px' }, emptyMsg)];
+  return rows.map(([id, amount]) => {
+    const cat = catById(id);
+    return el('div', { class: 'hbar-row' },
+      el('div', { class: 'hbar-label' },
+        el('span', { class: 'hbar-icon' }, cat.icon),
+        el('span', {}, cat.name),
+        el('span', { class: 'hbar-pct' }, pctStr(amount / total))),
+      el('div', { class: 'hbar-value' }, fmt(amount)),
+      el('div', { class: 'hbar-track' },
+        el('span', { class: 'hbar-fill s-expense', style: `width:${(amount / rows[0][1]) * 100}%` })));
+  });
+}
+
+/** Pestaña Anual: un año concreto o todos juntos. */
 function renderYear() {
+  const global = view.yearMode === 'global';
+  setActive('#yearSeg', 'mode', view.yearMode);
+  $('#yearView').hidden = global;
+  $('#globalView').hidden = !global;
+  if (global) renderGlobal(); else renderOneYear();
+}
+
+function renderGlobal() {
+  const years = yearsData();
+  const { income, expense, balance } = totals(state.transactions);
+  const avg = yearAverages(years);
+  const best = years.length ? years.reduce((a, d) => (d.balance > a.balance ? d : a)) : null;
+  const thisYear = todayStr().slice(0, 4);
+  const sign = (v) => (v < 0 ? 'neg' : 'pos');
+
+  $('#globalKpis').replaceChildren(
+    el('div', { class: 'kpis four' },
+      kpi('Ingresos totales', fmtRound(income), 'pos'),
+      kpi('Gastos totales', fmtRound(expense), 'neg'),
+      kpi('Ahorro total', fmtRound(balance), sign(balance)),
+      kpi('Tasa de ahorro', income > 0 ? pctStr(balance / income) : '—', balance < 0 ? 'neg' : ''),
+      kpi('Ingreso medio anual', avg ? fmtRound(avg.income) : '—', '', avg && avg.label),
+      kpi('Gasto medio anual', avg ? fmtRound(avg.expense) : '—', '', avg && avg.label),
+      kpi('Ahorro medio anual', avg ? fmtRound(avg.balance) : '—', avg && avg.balance < 0 ? 'neg' : '', avg && avg.label),
+      kpi('Año con más ahorro', best ? best.y : '—', '', best && fmtRound(best.balance))
+    )
+  );
+
+  if (!years.length) {
+    const empty = () => el('div', { class: 'empty', style: 'padding:16px' }, 'Aún no hay gastos ni ingresos.');
+    for (const id of ['#globalChart', '#globalTable', '#globalCats']) $(id).replaceChildren(empty());
+    return;
+  }
+
+  $('#globalChart').replaceChildren(
+    el('div', { class: 'chart-legend' },
+      el('span', {}, el('i', { class: 'sw s-income' }), 'Ingresos'),
+      el('span', {}, el('i', { class: 'sw s-expense' }), 'Gastos'),
+      el('span', {}, el('i', { class: 'sw s-saving' }), 'Ahorro')),
+    columnChart({
+      labels: years.map((d) => d.y),
+      width: ($('#globalChart').clientWidth || 358) - 32,
+      height: 220,
+      highlight: years.findIndex((d) => d.y === thisYear),
+      series: [
+        { name: 'Ingresos', values: years.map((d) => d.income), cls: () => 'bar s-income' },
+        { name: 'Gastos', values: years.map((d) => d.expense), cls: () => 'bar s-expense' },
+        { name: 'Ahorro', values: years.map((d) => d.balance), cls: () => 'bar s-saving' },
+      ],
+      tooltip: (i) => [
+        el('div', { class: 'tip-title' }, years[i].y),
+        tipRow('s-income', 'Ingresos', fmt(years[i].income)),
+        tipRow('s-expense', 'Gastos', fmt(years[i].expense)),
+        tipRow('s-saving', 'Ahorro', fmt(years[i].balance)),
+      ],
+    }),
+    el('p', { class: 'chart-hint' }, 'Toca un año para ver los importes.')
+  );
+
+  const amounts = (d) => [
+    el('td', { class: 'num' }, fmt(d.income)),
+    el('td', { class: 'num' }, fmt(d.expense)),
+    el('td', { class: 'num' + (d.balance < 0 ? ' neg' : '') }, fmt(d.balance)),
+  ];
+  $('#globalTable').replaceChildren(
+    el('table', { class: 'data-table' },
+      el('thead', {}, el('tr', {}, ['Año', 'Ingresos', 'Gastos', 'Ahorro'].map((c, i) => el('th', { class: i ? 'num' : '' }, c)))),
+      el('tbody', {}, years.slice().reverse().map((d) =>
+        el('tr', { class: d.y === thisYear ? 'current' : '' },
+          el('td', {}, el('button', {
+            type: 'button', class: 'year-link', 'aria-label': `Ver el resumen de ${d.y}`,
+            onclick: () => { view.month = d.y + view.month.slice(4); view.yearMode = 'year'; render(); window.scrollTo(0, 0); },
+          }, `${d.y} ›`)),
+          amounts(d)))),
+      el('tfoot', {}, el('tr', {}, el('td', {}, 'Total'), amounts({ income, expense, balance }))))
+  );
+
+  $('#globalCats').replaceChildren(...categoryBars(state.transactions, 'Sin gastos.'));
+}
+
+function renderOneYear() {
   const year = view.month.slice(0, 4);
   const months = Array.from({ length: 12 }, (_, i) => `${year}-${pad(i + 1)}`);
   const data = months.map((m) => ({ m, ...totals(txOfMonth(m)) }));
@@ -1822,17 +1969,21 @@ function renderYear() {
   const elapsed = year < thisYear ? 12 : year === thisYear ? new Date().getMonth() + 1 : 0;
   const currentIdx = year === thisYear ? new Date().getMonth() : -1;
 
+  const perMonth = (v) => (elapsed ? fmtRound(v / elapsed) : '—');
+  const monthsNote = elapsed ? `en ${elapsed} mes${elapsed === 1 ? '' : 'es'}` : null;
+  const avg = yearAverages(yearsData());
+
   $('#yearTitle').textContent = `Resumen ${year}`;
   $('#yearKpis').replaceChildren(
-    el('div', { class: 'kpis' },
-      kpi('Ingresos totales', fmt(income), 'pos'),
-      kpi('Gastos totales', fmt(expense), 'neg'),
-      kpi('Ahorro', fmt(balance), balance < 0 ? 'neg' : 'pos'),
+    el('div', { class: 'kpis four' },
+      kpi('Ingresos totales', fmtRound(income), 'pos'),
+      kpi('Gastos totales', fmtRound(expense), 'neg'),
+      kpi('Ahorro', fmtRound(balance), balance < 0 ? 'neg' : 'pos'),
       kpi('Tasa de ahorro', income > 0 ? pctStr(balance / income) : '—', balance < 0 ? 'neg' : ''),
-      kpi('Gasto medio mensual', elapsed ? fmt(Math.round(expense / elapsed)) : '—', '',
-        elapsed ? `en ${elapsed} mes${elapsed === 1 ? '' : 'es'}` : null),
-      kpi('Ahorro medio mensual', elapsed ? fmt(Math.round(balance / elapsed)) : '—',
-        balance < 0 ? 'neg' : '')
+      kpi('Ingreso medio mensual', perMonth(income), '', monthsNote),
+      kpi('Gasto medio mensual', perMonth(expense), '', monthsNote),
+      kpi('Ahorro medio mensual', perMonth(balance), balance < 0 ? 'neg' : '', monthsNote),
+      kpi('Ingreso medio anual', avg ? fmtRound(avg.income) : '—', '', avg && avg.label)
     )
   );
 
@@ -1883,25 +2034,7 @@ function renderYear() {
   );
 
   // 3) Gastos por categoría en el año (barras horizontales)
-  const byCat = new Map();
-  for (const t of yearTx) if (t.type === 'expense') byCat.set(t.category, (byCat.get(t.category) || 0) + t.amount);
-  const rows = [...byCat.entries()].sort((a, b) => b[1] - a[1]);
-  const max = rows.length ? rows[0][1] : 1;
-  $('#yearCats').replaceChildren(
-    ...(rows.length
-      ? rows.map(([id, amount]) => {
-          const cat = catById(id);
-          return el('div', { class: 'hbar-row' },
-            el('div', { class: 'hbar-label' },
-              el('span', { class: 'hbar-icon' }, cat.icon),
-              el('span', {}, cat.name),
-              el('span', { class: 'hbar-pct' }, pctStr(amount / expense))),
-            el('div', { class: 'hbar-value' }, fmt(amount)),
-            el('div', { class: 'hbar-track' },
-              el('span', { class: 'hbar-fill s-expense', style: `width:${(amount / max) * 100}%` })));
-        })
-      : [el('div', { class: 'empty', style: 'padding:16px' }, `Sin gastos en ${year}.`)])
-  );
+  $('#yearCats').replaceChildren(...categoryBars(yearTx, `Sin gastos en ${year}.`));
 
   // 4) Tabla por mes (los mismos datos de los gráficos, en texto)
   const tr = (cells, tag = 'td') => el('tr', {}, cells.map((c, i) => el(tag, { class: i ? 'num' : '' }, c)));
@@ -3208,6 +3341,8 @@ async function importMerge(raw) {
 /* ---------- Eventos ---------- */
 function bindEvents() {
   $('#prevYear').addEventListener('click', () => { view.month = shiftMonth(view.month, -12); render(); });
+  $$('#yearSeg button').forEach((b) =>
+    b.addEventListener('click', () => { view.yearMode = b.dataset.mode; render(); }));
   $('#nextYear').addEventListener('click', () => { view.month = shiftMonth(view.month, 12); render(); });
   $$('.tab-btn').forEach((b) =>
     b.addEventListener('click', () => { view.tab = b.dataset.tab; render(); window.scrollTo(0, 0); })

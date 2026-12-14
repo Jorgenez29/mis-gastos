@@ -68,6 +68,27 @@
 
     <!-- Resumen anual -->
     <section class="tab" id="tab-year" hidden>
+      <div class="segmented" id="yearSeg">
+        <button type="button" data-mode="year">Por año</button>
+        <button type="button" data-mode="global">Global</button>
+      </div>
+
+      <!-- Todos los años juntos -->
+      <div id="globalView" hidden>
+        <h2 class="stats-title">Resumen global</h2>
+        <div class="card" id="globalKpis"></div>
+
+        <h2 class="section-title">Ingresos, gastos y ahorro por año</h2>
+        <div class="card" id="globalChart"></div>
+
+        <h2 class="section-title">Detalle por año</h2>
+        <div class="card table-card" id="globalTable"></div>
+
+        <h2 class="section-title">Gastos por categoría en total</h2>
+        <div class="card" id="globalCats"></div>
+      </div>
+
+      <div id="yearView">
       <h2 class="stats-title" id="yearTitle"></h2>
       <div class="card" id="yearKpis"></div>
 
@@ -85,6 +106,7 @@
 
       <h2 class="section-title">Inversiones</h2>
       <div class="card" id="yearInvest"></div>
+      </div>
     </section>
 
     <!-- Gastos, ingresos e inversiones fijos (se apuntan solos cada mes) -->
