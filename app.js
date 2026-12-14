@@ -6,6 +6,7 @@
  * Importes en céntimos (enteros) para evitar errores de redondeo.
  * ========================================================= */
 
+const APP_VERSION = '24'; // el mismo número que CACHE en sw.js
 const STORAGE_KEY = 'gastos-app-v1';
 
 /* Perfiles: cada uno con sus propios datos. Jorge conserva la clave original (los datos ya existentes). */
@@ -775,6 +776,7 @@ function lock() {
   showLockStart();
   $('#lockScreen').hidden = false;
   document.body.classList.add('locked');
+  applyUpdate(); // si hay una versión nueva esperando, este es buen momento
 }
 
 async function changePin(ev) {
@@ -3338,6 +3340,54 @@ async function importMerge(raw) {
   appAlert(`${fresh.length} movimientos añadidos.`, 'Importación hecha');
 }
 
+/* ---------- Actualizaciones ---------- */
+let updateReady = false; // ya está descargada una versión nueva; falta recargar
+
+/** Recarga con la versión nueva, solo en la pantalla de bloqueo y sin nada a medio escribir. */
+function applyUpdate() {
+  if (!updateReady || $('#lockScreen').hidden) return;
+  if ($('#loginEmail').value || $('#loginPass').value) return;
+  updateReady = false;
+  location.reload();
+}
+
+async function checkUpdate() {
+  const reg = await navigator.serviceWorker.getRegistration();
+  if (reg) await reg.update();
+  return reg;
+}
+
+/** Botón de Ajustes: busca una versión nueva y la aplica. */
+async function updateNow() {
+  if (!('serviceWorker' in navigator)) return;
+  const btn = $('#updateBtn');
+  btn.disabled = true;
+  btn.textContent = 'Buscando…';
+  try {
+    const reg = await checkUpdate();
+    const next = reg && (reg.installing || reg.waiting);
+    if (next) {
+      btn.textContent = 'Descargando…';
+      await new Promise((ok, fail) => {
+        const look = () => {
+          if (next.state === 'activated') ok();
+          if (next.state === 'redundant') fail(new Error('instalación fallida'));
+        };
+        next.addEventListener('statechange', look);
+        look();
+      });
+      updateReady = true;
+    }
+    if (updateReady) { location.reload(); return; }
+    appAlert(`Tienes la última versión (${APP_VERSION}).`, 'Todo al día');
+  } catch (e) {
+    console.warn('No se pudo actualizar', e);
+    appAlert('No se ha podido buscar la actualización. Comprueba que tienes internet e inténtalo de nuevo.', 'Sin actualizar');
+  }
+  btn.disabled = false;
+  btn.textContent = 'Buscar actualizaciones';
+}
+
 /* ---------- Eventos ---------- */
 function bindEvents() {
   $('#prevYear').addEventListener('click', () => { view.month = shiftMonth(view.month, -12); render(); });
@@ -3461,6 +3511,8 @@ function bindEvents() {
     if (f) importJson(f);
     e.target.value = '';
   });
+  $('#appVersion').textContent = APP_VERSION;
+  $('#updateBtn').addEventListener('click', updateNow);
   $('#deleteAll').addEventListener('click', async () => {
     if (!await appConfirm(`Se borrarán todos los movimientos, inversiones, fijos y ajustes del perfil ${profile.name}. No se puede deshacer.`,
       { title: '¿Borrar todos los datos?', ok: 'Borrar todo', danger: true })) return;
@@ -3528,9 +3580,20 @@ setInterval(() => { if (applyRecurring() && $('#backdrop').hidden) render(); }, 
 // Pide al navegador que no borre los datos por falta de espacio
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 
-// Funcionamiento sin conexión
+// Funcionamiento sin conexión y actualizaciones
 if ('serviceWorker' in navigator && window.isSecureContext) {
+  const sw = navigator.serviceWorker;
+  const hadVersion = !!sw.controller; // la primera instalación no es una actualización
+  sw.addEventListener('controllerchange', () => {
+    if (!hadVersion) return;
+    updateReady = true;
+    applyUpdate();
+  });
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js').catch((e) => console.warn('SW no registrado', e));
+    sw.register('./sw.js', { updateViaCache: 'none' }).catch((e) => console.warn('SW no registrado', e));
+  });
+  // iOS reanuda la app sin recargarla: al volver se mira si hay versión nueva
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') checkUpdate().catch(() => {});
   });
 }

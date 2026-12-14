@@ -1,7 +1,7 @@
 // Service worker: permite usar la app sin conexión.
 // IMPORTANTE: cambia el número de versión cada vez que publiques cambios,
-// para que el iPhone descargue la nueva versión.
-const CACHE = 'gastos-v23';
+// para que el iPhone descargue la nueva versión (y el mismo en APP_VERSION, en app.js).
+const CACHE = 'gastos-v24';
 const LOGO_CACHE = 'gastos-logos'; // se conserva entre versiones
 const LIB_CACHE = 'gastos-firebase'; // librería de Firebase (cada versión tiene su propia URL)
 const LOGO_HOSTS = ['financialmodelingprep.com', 'coin-images.coingecko.com', 'assets.coingecko.com'];
@@ -21,7 +21,10 @@ const ASSETS = [
 ];
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));
+  // 'reload': siempre de internet. GitHub Pages deja guardar los archivos 10 minutos y, sin esto,
+  // la versión nueva podía quedarse con archivos de la anterior.
+  const fresh = ASSETS.map((u) => new Request(u, { cache: 'reload' }));
+  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(fresh)).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (event) => {
@@ -83,7 +86,7 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(
     caches.open(CACHE).then(async (cache) => {
       const cached = await cache.match(req, { ignoreSearch: true });
-      const network = fetch(req)
+      const network = fetch(req, { cache: 'no-cache' }) // pregunta al servidor si ha cambiado
         .then((res) => {
           if (res.ok) cache.put(req, res.clone());
           return res;
