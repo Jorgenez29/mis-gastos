@@ -41,6 +41,7 @@
   <main>
     <!-- Movimientos -->
     <section class="tab" id="tab-list">
+      <button type="button" class="search-open" id="searchOpen"><span aria-hidden="true">🔍</span> Buscar en todos los movimientos</button>
       <div class="card summary" id="summary"></div>
       <div id="invMonth"></div>
       <div id="txList"></div>
@@ -195,6 +196,39 @@
   </main>
 
   <!-- Notificaciones de gastos compartidos -->
+  <!-- Buscador de movimientos -->
+  <div class="backdrop" id="searchBackdrop" hidden>
+    <div class="sheet search-sheet" role="dialog" aria-modal="true" aria-labelledby="searchTitle">
+      <div class="sheet-header">
+        <button type="button" class="text-btn" id="searchReset">Limpiar</button>
+        <h3 id="searchTitle">Buscar</h3>
+        <button type="button" class="text-btn strong" id="searchClose">Cerrar</button>
+      </div>
+      <div class="segmented" id="searchSeg">
+        <button type="button" data-type="all" class="active">Todo</button>
+        <button type="button" data-type="expense">Gastos</button>
+        <button type="button" data-type="income">Ingresos</button>
+      </div>
+      <div class="card list-group">
+        <label class="row search-row">
+          <span aria-hidden="true">🔍</span>
+          <input id="searchText" type="text" placeholder="Nota o categoría" maxlength="60" aria-label="Texto que buscar"
+                 autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
+        </label>
+        <label class="row"><span>Año</span><select id="searchYear"></select></label>
+        <label class="row"><span>Categoría</span><select id="searchCat"></select></label>
+        <div class="row search-range">
+          <span>Importe</span>
+          <input id="searchMin" type="text" inputmode="decimal" placeholder="desde" autocomplete="off" aria-label="Importe desde">
+          <span aria-hidden="true">–</span>
+          <input id="searchMax" type="text" inputmode="decimal" placeholder="hasta" autocomplete="off" aria-label="Importe hasta">
+        </div>
+      </div>
+      <div class="card" id="searchSummary" aria-live="polite"></div>
+      <div id="searchList"></div>
+    </div>
+  </div>
+
   <div class="backdrop" id="notifBackdrop" hidden>
     <div class="sheet notif-sheet" role="dialog" aria-modal="true" aria-labelledby="notifTitle">
       <div class="sheet-header">
@@ -340,6 +374,7 @@
           <span>Nota</span>
           <input id="noteInput" type="text" placeholder="Opcional" maxlength="120" autocomplete="off" enterkeyhint="done">
         </label>
+        <div class="note-sug" id="noteSug" hidden></div>
       </div>
 
       <!-- Compartir el gasto con el otro perfil -->

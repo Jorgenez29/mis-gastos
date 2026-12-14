@@ -6,7 +6,7 @@
  * Importes en céntimos (enteros) para evitar errores de redondeo.
  * ========================================================= */
 
-const APP_VERSION = '24'; // el mismo número que CACHE en sw.js
+const APP_VERSION = '25'; // el mismo número que CACHE en sw.js
 const STORAGE_KEY = 'gastos-app-v1';
 
 /* Perfiles: cada uno con sus propios datos. Jorge conserva la clave original (los datos ya existentes). */
@@ -766,6 +766,7 @@ function lock() {
   cloudStop();
   if (!$('#backdrop').hidden) closeSheet();
   closeNotifs(false);
+  closeSearch(true);
   profile = null;
   view.tab = 'list';
   state = defaultState();
@@ -1119,7 +1120,7 @@ function openNotifs() {
 function closeNotifs(markSeen = true) {
   if ($('#notifBackdrop').hidden) return;
   $('#notifBackdrop').hidden = true;
-  document.body.style.overflow = '';
+  unlockScroll();
   if (markSeen && profile) {
     const me = profile.id;
     const infos = myNotifications().infos;
@@ -1410,6 +1411,7 @@ function render() {
 
   if (view.tab === 'list') { renderSummary(); renderInvMonth(); renderList(); }
   if (view.tab === 'stats') renderStats();
+  if (!$('#searchBackdrop').hidden) renderSearch();
   if (view.tab === 'year') renderYear();
   if (view.tab === 'fixed') renderFixed();
   if (view.tab === 'shared' && profile) renderShared();
@@ -2852,6 +2854,7 @@ function resetSheet() {
   }
   view.invPick = null;
   closeSuggest();
+  closeNoteSug();
 }
 
 function openBackdrop() {
@@ -2976,7 +2979,7 @@ function openRuleSheet(rule = null) {
 
 function closeSheet() {
   $('#backdrop').hidden = true;
-  document.body.style.overflow = '';
+  unlockScroll();
   document.activeElement && document.activeElement.blur();
   resetSheet();
 }
@@ -3340,6 +3343,189 @@ async function importMerge(raw) {
   appAlert(`${fresh.length} movimientos añadidos.`, 'Importación hecha');
 }
 
+/* ---------- Buscador de movimientos ---------- */
+const SEARCH_PAGE = 60; // resultados que se pintan de cada vez
+let searchShown = SEARCH_PAGE;
+let searchType = 'all';
+
+/** La página de detrás vuelve a moverse, salvo que el buscador siga abierto debajo. */
+function unlockScroll() {
+  document.body.style.overflow = $('#searchBackdrop').hidden ? '' : 'hidden';
+}
+
+function openSearch() {
+  if (!profile) return;
+  searchShown = SEARCH_PAGE;
+  $('#searchBackdrop').hidden = false;
+  document.body.style.overflow = 'hidden';
+  renderSearch();
+  $('#searchBackdrop .sheet').scrollTop = 0;
+}
+function closeSearch(reset = false) {
+  $('#searchBackdrop').hidden = true;
+  unlockScroll();
+  if (reset) resetSearch();
+}
+function resetSearch() {
+  for (const id of ['#searchText', '#searchMin', '#searchMax', '#searchYear', '#searchCat']) $(id).value = '';
+  searchType = 'all';
+  searchShown = SEARCH_PAGE;
+}
+
+/** Desplegables con solo los años y las categorías que se usan (conservando lo elegido). */
+function fillSearchSelects() {
+  const ySel = $('#searchYear'), cSel = $('#searchCat');
+  const year = ySel.value, cat = cSel.value;
+  const years = [...new Set(state.transactions.map((t) => t.date.slice(0, 4)))].sort().reverse();
+  const opt = (value, text) => el('option', { value }, text);
+  ySel.replaceChildren(opt('', 'Todos'), ...years.map((y) => opt(y, y)));
+  ySel.value = years.includes(year) ? year : '';
+
+  const groups = [['expense', 'Gastos'], ['income', 'Ingresos']].filter(([t]) => searchType === 'all' || searchType === t);
+  const valid = new Set();
+  cSel.replaceChildren(opt('', 'Todas'), ...groups.map(([type, label]) => {
+    const used = new Set(state.transactions.filter((t) => t.type === type).map((t) => t.category));
+    const order = (id) => { const i = ALL_CATS.findIndex((c) => c.id === id); return i < 0 ? 999 : i; };
+    const ids = [...used].sort((a, b) => order(a) - order(b));
+    ids.forEach((id) => valid.add(id));
+    return el('optgroup', { label }, ids.map((id) => { const c = catById(id); return opt(id, `${c.icon} ${c.name}`); }));
+  }));
+  cSel.value = valid.has(cat) ? cat : '';
+}
+
+/** Movimientos que cumplen todos los filtros, del más reciente al más antiguo. */
+function searchResults() {
+  const words = fold($('#searchText').value).split(/\s+/).filter(Boolean);
+  const year = $('#searchYear').value, cat = $('#searchCat').value;
+  const min = parseAmount($('#searchMin').value), max = parseAmount($('#searchMax').value);
+  return state.transactions
+    .filter((t) => {
+      if (searchType !== 'all' && t.type !== searchType) return false;
+      if (year && !t.date.startsWith(year)) return false;
+      if (cat && t.category !== cat) return false;
+      const abs = Math.abs(t.amount);
+      if (min > 0 && abs < min) return false;
+      if (max > 0 && abs > max) return false;
+      if (!words.length) return true;
+      const text = fold(`${t.note} ${catById(t.category).name}`);
+      return words.every((w) => text.includes(w));
+    })
+    .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt);
+}
+
+function searchRow(t) {
+  const cat = catById(t.category);
+  const signed = t.type === 'expense' ? -t.amount : t.amount;
+  const linked = t.investmentId && invById(t.investmentId);
+  const day = strToDate(t.date).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' }).replace('.', '');
+  return el('button', { class: 'tx', type: 'button', onclick: () => (linked ? openInvSheet(linked) : openSheet(t)) },
+    el('span', { class: 'cat-icon', style: `background:${cat.color}26` }, cat.icon),
+    el('span', { class: 'tx-main' },
+      el('div', { class: 'tx-title' }, t.note || cat.name),
+      el('div', { class: 'tx-note' }, sharedMark(t) + (t.recurringId ? '🔁 ' : '') + day + (t.note ? ` · ${cat.name}` : ''))),
+    el('span', { class: 'tx-amount' + (t.type === 'income' ? (signed < 0 ? ' neg' : ' pos') : '') }, fmtSigned(signed)));
+}
+
+function renderSearch() {
+  setActive('#searchSeg', 'type', searchType);
+  fillSearchSelects();
+  const list = searchResults();
+  const { expense, income } = totals(list);
+  const months = new Set(list.map((t) => t.date.slice(0, 7))).size;
+  $('#searchSummary').replaceChildren(
+    el('div', { class: 'kpis three' },
+      kpi('Movimientos', list.length.toLocaleString('es-ES'), '', months ? `en ${months} mes${months === 1 ? '' : 'es'}` : null),
+      kpi('Gastos', fmt(expense), expense ? 'neg' : ''),
+      kpi('Ingresos', fmt(income), income > 0 ? 'pos' : income < 0 ? 'neg' : '')));
+
+  if (!list.length) {
+    $('#searchList').replaceChildren(el('div', { class: 'empty' },
+      el('div', { class: 'big' }, '🔍'), el('div', {}, 'No hay movimientos con esa búsqueda.')));
+    return;
+  }
+  // El total de cada mes se calcula con todos los resultados, aunque no se pinten todos
+  const net = new Map();
+  for (const t of list) {
+    const m = t.date.slice(0, 7);
+    net.set(m, (net.get(m) || 0) + (t.type === 'expense' ? -t.amount : t.amount));
+  }
+  const out = [];
+  let month = '', group = null;
+  for (const t of list.slice(0, searchShown)) {
+    const m = t.date.slice(0, 7);
+    if (m !== month) {
+      month = m;
+      group = el('div', { class: 'day-group' });
+      out.push(el('div', { class: 'day-header' }, el('span', {}, monthLabel(m)), el('span', {}, fmtSigned(net.get(m)))), group);
+    }
+    group.append(searchRow(t));
+  }
+  const left = list.length - searchShown;
+  if (left > 0) {
+    out.push(el('button', { type: 'button', class: 'search-more', onclick: () => { searchShown += SEARCH_PAGE; renderSearch(); } },
+      `Mostrar más (quedan ${left.toLocaleString('es-ES')})`));
+  }
+  $('#searchList').replaceChildren(...out);
+}
+
+/* ---------- Sugerencias al escribir la nota ---------- */
+/**
+ * Notas ya usadas en movimientos del mismo tipo, con su categoría más habitual.
+ * Sin texto: las más repetidas de la categoría elegida. Con texto: las que empiezan
+ * igual (o tienen una palabra que empieza igual), primero las más usadas.
+ */
+function noteSuggestions(query, type, category) {
+  const q = fold(query.trim());
+  const pickable = new Set(CATEGORIES[type].map((c) => c.id));
+  const byNote = new Map();
+  for (const t of state.transactions) {
+    const note = t.note.trim();
+    if (t.type !== type || !note || t.investmentId || !pickable.has(t.category)) continue;
+    const key = fold(note);
+    let s = byNote.get(key);
+    if (!s) byNote.set(key, (s = { key, note, n: 0, last: '', cats: new Map() }));
+    s.n++;
+    if (t.date >= s.last) { s.last = t.date; s.note = note; } // se escribe como la última vez
+    s.cats.set(t.category, (s.cats.get(t.category) || 0) + 1);
+  }
+  const out = [];
+  for (const s of byNote.values()) {
+    const cat = [...s.cats.entries()].sort((a, b) => b[1] - a[1])[0][0];
+    const rank = !q ? (cat === category ? 0 : -1) : s.key.startsWith(q) ? 0 : s.key.includes(' ' + q) ? 1 : -1;
+    if (rank < 0 || (s.key === q && cat === category)) continue; // ya está escrita tal cual
+    out.push({ note: s.note, category: cat, n: s.n, last: s.last, rank });
+  }
+  return out.sort((a, b) => a.rank - b.rank || b.n - a.n || b.last.localeCompare(a.last)).slice(0, 6);
+}
+
+function closeNoteSug() {
+  $('#noteSug').hidden = true;
+  $('#noteSug').replaceChildren();
+}
+
+function renderNoteSug() {
+  const input = $('#noteInput');
+  if (document.activeElement !== input || view.readOnly || view.formType === 'investment' || $('#simplePanel').hidden) return closeNoteSug();
+  const list = noteSuggestions(input.value, view.formType, view.formCat);
+  if (!list.length) return closeNoteSug();
+  $('#noteSug').replaceChildren(...list.map((s) => {
+    const cat = catById(s.category);
+    return el('button', {
+      type: 'button', class: 'note-chip', 'aria-label': `${s.note}, ${cat.name}`,
+      onclick: () => {
+        input.value = s.note;
+        view.formCat = s.category;
+        renderCatGrid();
+        input.blur();
+        closeNoteSug();
+      },
+    }, el('span', { 'aria-hidden': 'true' }, cat.icon), s.note);
+  }));
+  $('#noteSug').scrollLeft = 0;
+  $('#noteSug').hidden = false;
+  revealFocused();
+}
+
 /* ---------- Actualizaciones ---------- */
 let updateReady = false; // ya está descargada una versión nueva; falta recargar
 
@@ -3511,6 +3697,25 @@ function bindEvents() {
     if (f) importJson(f);
     e.target.value = '';
   });
+  $('#searchOpen').addEventListener('click', openSearch);
+  $('#searchClose').addEventListener('click', () => closeSearch());
+  $('#searchReset').addEventListener('click', () => { resetSearch(); renderSearch(); });
+  $('#searchBackdrop').addEventListener('click', (e) => { if (e.target.id === 'searchBackdrop') closeSearch(); });
+  $$('#searchSeg button').forEach((b) =>
+    b.addEventListener('click', () => { searchType = b.dataset.type; searchShown = SEARCH_PAGE; renderSearch(); }));
+  for (const id of ['#searchText', '#searchMin', '#searchMax']) {
+    $(id).addEventListener('input', () => { searchShown = SEARCH_PAGE; renderSearch(); });
+    $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') e.target.blur(); });
+  }
+  for (const id of ['#searchYear', '#searchCat']) {
+    $(id).addEventListener('change', () => { searchShown = SEARCH_PAGE; renderSearch(); });
+  }
+  $('#noteInput').addEventListener('focus', renderNoteSug);
+  $('#noteInput').addEventListener('input', renderNoteSug);
+  // Con retardo: si se toca una sugerencia u otro campo, el toque llega antes de que se muevan
+  $('#noteInput').addEventListener('blur', () => setTimeout(() => {
+    if (document.activeElement !== $('#noteInput')) closeNoteSug();
+  }, 250));
   $('#appVersion').textContent = APP_VERSION;
   $('#updateBtn').addEventListener('click', updateNow);
   $('#deleteAll').addEventListener('click', async () => {
@@ -3548,7 +3753,10 @@ function revealFocused() {
   const box = sheet.getBoundingClientRect();
   const top = (header ? header.getBoundingClientRect().bottom : box.top) + 8;
   const bottom = Math.min(box.bottom, vv ? vv.offsetTop + vv.height : innerHeight) - 12;
-  const r = a.getBoundingClientRect();
+  const own = a.getBoundingClientRect();
+  // Las sugerencias de la nota van justo debajo: también tienen que quedar por encima del teclado
+  const extra = a.id === 'noteInput' && !$('#noteSug').hidden ? $('#noteSug').getBoundingClientRect() : own;
+  const r = { top: own.top, bottom: Math.max(own.bottom, extra.bottom) };
   if (r.top < top) sheet.scrollTop -= top - r.top;
   else if (r.bottom > bottom) sheet.scrollTop += Math.min(r.bottom - bottom, r.top - top);
 }
