@@ -1315,3 +1315,114 @@ body.locked { overflow: hidden; }
 .note-sug::-webkit-scrollbar { display: none; }
 .note-chip { flex: none; display: flex; align-items: center; gap: 6px; max-width: 220px; padding: 8px 12px; border-radius: 16px; background: var(--fill); color: var(--text); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .note-chip:active { opacity: .6; }
+
+/* ---------- Formulario rápido: gasto o ingreso en una sola pantalla ---------- */
+#txForm.quick { padding-bottom: 0; }
+#txForm.quick #shareCard, #txForm.quick #repeatCard, #txForm.quick #dateCard { display: none; }
+#txForm.quick .sheet-header #saveBtn { visibility: hidden; } /* Guardar está abajo, con el teclado */
+#txForm.quick #typeSeg { margin: 2px 0 2px; }
+#txForm.quick #typeSeg button { padding: 8px 0; }
+#txForm.quick .amount-input { font-size: 42px; padding: 2px 0 4px; }
+.amount-input.fresh { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 6px; text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); }
+#txForm.quick .cat-grid { gap: 7px; margin-bottom: 10px; }
+#txForm.quick .sheet-hint { margin-bottom: 10px; text-align: center; }
+#txForm.quick .sheet-hint.info { text-align: left; }
+.cat-grid.compact .cat-btn { padding: 7px 3px 6px; gap: 3px; font-size: 12px; }
+.cat-grid.compact .cat-btn .cat-icon { width: 30px; height: 30px; font-size: 17px; }
+.cat-grid.compact .cat-btn.long { font-size: 10.5px; letter-spacing: -0.2px; }
+.cat-btn.more .cat-icon { background: var(--fill); color: var(--accent); font-weight: 700; }
+
+.freq-row { display: flex; gap: 8px; margin: 0 -16px 10px; padding: 0 16px; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+.freq-row::-webkit-scrollbar { display: none; }
+.freq-row { /* el borde difuminado indica que hay más; se desplaza con el dedo */
+  min-height: 38px; touch-action: pan-x pan-y; overscroll-behavior-x: contain; user-select: none; -webkit-user-select: none; padding-right: 36px;
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent);
+}
+.freq-row .note-chip { background: var(--card); box-shadow: 0 2px 8px rgba(16, 24, 40, 0.08); border: 2px solid transparent; padding: 6px 11px; }
+.freq-row .note-chip.active { border-color: var(--accent); font-weight: 600; }
+
+.quick-row { display: flex; gap: 6px; margin-bottom: 10px; }
+.quick-chip {
+  position: relative; flex: 1 1 auto; min-width: 0; padding: 9px 8px; border-radius: 12px;
+  background: var(--card); color: var(--text); border: 2px solid transparent;
+  font-size: 12.5px; font-weight: 500; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.quick-chip.active { border-color: var(--accent); font-weight: 600; }
+#quickDateChip { flex-shrink: 0; }
+#quickDate { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; border: 0; font-size: 16px; cursor: pointer; }
+
+.numpad {
+  position: sticky; bottom: 0; z-index: 1; margin: 0 -16px;
+  padding: 10px 16px calc(var(--safe-bottom) + 10px);
+  background: color-mix(in srgb, var(--accent) 16%, var(--card));
+  border-top: 0.5px solid var(--separator);
+}
+.numpad-keys { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.num-key { height: var(--num-h); border-radius: 12px; background: var(--card); font-size: 23px; font-weight: 500; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+.num-key:active { background: var(--accent); color: #fff; }
+.num-key.del { font-size: 20px; }
+.numpad-save { display: block; width: 100%; margin-top: 8px; padding: 13px; border-radius: 14px; background: var(--hero); color: #fff; font-size: 17px; font-weight: 700; box-shadow: 0 4px 12px var(--hero-glow); }
+.numpad-save:active { opacity: .8; }
+@media (pointer: coarse) { #txForm.quick .amount-input { pointer-events: none; } } /* que iOS no saque su teclado */
+
+/* Viendo todas las categorías, solo lo necesario */
+#txForm.cats-open #quickNoteSlot, #txForm.cats-open #freqRow, #txForm.cats-open #quickRow, #txForm.cats-open .numpad,
+#txForm.kbd .numpad { display: none; }
+#txForm.quick.cats-open, #txForm.quick.kbd { padding-bottom: 12px; }
+#txForm.quick.cats-open { padding-bottom: calc(var(--safe-bottom) + 20px); }
+#txForm.quick.kbd .sheet-header #saveBtn { visibility: visible; }
+
+/* Nota dentro del formulario rápido */
+#txForm.quick #noteCard { margin-bottom: 8px; border-radius: 12px; }
+#txForm.quick #noteCard .row { min-height: 40px; padding: 0 12px; gap: 8px; }
+#txForm.quick #noteCard .row > span { font-size: 0; }
+#txForm.quick #noteCard .row > span::before { content: "📝"; font-size: 15px; }
+#txForm.quick #noteCard .row input { text-align: left; padding: 8px 0; color: var(--text); }
+.freq-empty { font-size: 13px; color: var(--muted); padding: 9px 4px; }
+@media (max-height: 700px) { /* iPhone pequeños (SE): que siga cabiendo sin deslizar */
+  #txForm.quick .sheet-header { padding: 10px 16px; }
+  .numpad-save { padding: 10px; }
+  #txForm.quick .amount-input { font-size: 34px; }
+  .cat-grid.compact .cat-btn { padding: 4px 3px; }
+  .cat-grid.compact .cat-btn .cat-icon { width: 25px; height: 25px; font-size: 15px; }
+}
+
+/* ---------- Gastos compartidos: el celeste de Jorge y el violeta de Ana juntos ---------- */
+:root { --duo: linear-gradient(100deg, #2577c4 0%, #5b63d3 50%, #8250df 100%); }
+#txForm.is-shared .sheet-header { background: var(--duo); }
+#txForm.is-shared .numpad-save { background: var(--duo); box-shadow: 0 4px 14px rgba(91, 99, 211, 0.45); padding: 7px; }
+.numpad-save { min-height: 50px; }
+.numpad-save span { display: block; }
+.numpad-save small { display: block; font-size: 13px; font-weight: 600; white-space: pre; margin-top: 1px; }
+#txForm.is-shared #quickShare { background: var(--duo); color: #fff; font-weight: 700; border-color: transparent; }
+.shared-tag { display: inline-block; max-width: 100%; margin-top: 5px; padding: 2px 8px; border-radius: 9px; background: var(--duo); color: #fff; font-size: 11px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.shared-tag.wait { background: transparent; color: var(--text); box-shadow: inset 0 0 0 1.5px #5b63d3; }
+.mini-tx.shared { box-shadow: inset 0 0 0 2px color-mix(in srgb, #5b63d3 60%, transparent), 0 4px 14px rgba(91, 99, 211, 0.18); }
+
+/* Que el formulario rápido quepa con la muesca y la barra inferior del iPhone */
+#txForm.quick { max-height: calc(100% - var(--safe-top) - 8px); }
+#txForm.quick .sheet-header { padding: 11px 16px 10px; }
+.numpad { padding: 8px 16px max(10px, calc(var(--safe-bottom) - 8px)); }
+.numpad-save { height: 54px; padding-top: 0 !important; padding-bottom: 0 !important; } /* mismo alto con y sin reparto */
+@media (max-height: 700px) {
+  .numpad-save { height: 46px; min-height: 0; }
+  .numpad { --num-h: 31px !important; }
+  #txForm.quick .sheet-header { padding: 7px 16px; }
+  #txForm.quick .quick-row, #txForm.quick .cat-grid, .freq-row { margin-bottom: 7px; }
+}
+
+/* ---------- Repetir cada mes dentro del formulario rápido ---------- */
+#txForm.quick #repeatHint { display: none; } /* el resumen va en el botón Guardar */
+.quick-chip { padding-left: 6px; padding-right: 6px; }
+.numpad { --num-h: clamp(38px, 5.6vh, 50px); }
+#numpadPick > div { display: flex; flex-direction: column; padding: 0; height: calc(var(--num-h) * 4 + 18px); } /* mismo alto que los números */
+#numpadPick .pk-caption, #numpadPick .pk-year { margin: 0 0 4px; }
+#numpadPick .pk-grid { gap: 4px; }
+#numpadPick .pk-btn { background: var(--card); }
+#numpadPick .pk-btn.active { background: var(--accent); }
+#numpadPick .pk-grid.days { flex: 1; grid-template-rows: auto; grid-auto-rows: minmax(0, 1fr); }
+#numpadPick .pk-grid.days .pk-btn { height: auto; min-height: 0; padding: 0; }
+#numpadPick .pk-grid.months .pk-btn { height: 46px; }
+#numpadPick .pk-wd { padding: 0; font-size: 11px; }
+#numpadPick .pk-note { margin: 3px 0 0; font-size: 11px; text-align: center; }
+@media (max-height: 700px) { .numpad { --num-h: 31px; } #numpadPick .pk-grid.months .pk-btn { height: 34px; } }

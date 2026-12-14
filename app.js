@@ -6,7 +6,7 @@
  * Importes en céntimos (enteros) para evitar errores de redondeo.
  * ========================================================= */
 
-const APP_VERSION = '25'; // el mismo número que CACHE en sw.js
+const APP_VERSION = '26'; // el mismo número que CACHE en sw.js
 const STORAGE_KEY = 'gastos-app-v1';
 
 /* Perfiles: cada uno con sus propios datos. Jorge conserva la clave original (los datos ya existentes). */
@@ -251,12 +251,12 @@ function fmtCompact(cents) {
   return v.toLocaleString('es-ES', { maximumFractionDigits: 0 });
 }
 
-/** Convierte "12,50", "12.5", "1.234,56" o "1234" a céntimos. Devuelve NaN si no es válido. */
+/** Convierte "12,50", "12.5", "12,", "1.234,56" o "1234" a céntimos. Devuelve NaN si no es válido. */
 function parseAmount(input) {
   let s = String(input).trim().replace(/[\s€$£]/g, '');
   if (!s) return NaN;
   if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
-  if (!/^\d+(\.\d{1,2})?$/.test(s)) return NaN;
+  if (!/^\d+(\.\d{0,2})?$/.test(s)) return NaN;
   return Math.round(parseFloat(s) * 100);
 }
 const centsToInput = (c) => (c / 100).toFixed(2).replace('.', ',');
@@ -981,10 +981,11 @@ function ruleShareLabel(r) {
   return '';
 }
 
-function sharedMark(t) {
+function sharedTag(t) {
   const i = t.sharedId && sharedById(t.sharedId);
-  if (!isLive(i)) return '';
-  return i.status === 'pending' ? '👥⏳ ' : '👥 ';
+  if (!isLive(i)) return null;
+  const wait = i.status === 'pending';
+  return el('span', { class: 'shared-tag' + (wait ? ' wait' : '') }, wait ? `⏳ Falta ${profName(i.to)}` : `👥 Con ${profName(i.from === profile.id ? i.to : i.from)}`);
 }
 
 /** Lo que tengo que responder y los avisos que aún no he visto. */
@@ -1203,6 +1204,8 @@ function openSharedEdit(i) {
   $('#deleteBtn').textContent = 'Eliminar para los dos';
   setFormType('expense');
   $('#saveBtn').textContent = i.status === 'pending' ? 'Guardar' : 'Proponer';
+  view.amountFresh = true;
+  updateQuickUI();
   openBackdrop();
 }
 
@@ -1562,7 +1565,7 @@ function miniTxRow(t) {
   const signed = t.type === 'expense' ? -t.amount : t.amount;
   const linked = t.investmentId && invById(t.investmentId);
   return el('button', {
-    class: 'mini-tx',
+    class: 'mini-tx' + (t.sharedId && isLive(sharedById(t.sharedId)) ? ' shared' : ''),
     type: 'button',
     onclick: () => (linked ? openInvSheet(linked) : openSheet(t)),
   },
@@ -1574,7 +1577,8 @@ function miniTxRow(t) {
     el('div', {
       class: 'mini-amount ' + (t.type === 'income' ? (signed < 0 ? 'neg' : 'pos') : ''),
     }, fmtSigned(signed)),
-    el('div', { class: 'mini-sub' }, sharedMark(t) + (t.recurringId ? '🔁 ' : '') + compactDay(t.date) + (t.note ? ` · ${t.note}` : ''))
+    sharedTag(t),
+    el('div', { class: 'mini-sub' }, (t.recurringId ? '🔁 ' : '') + compactDay(t.date) + (t.note ? ` · ${t.note}` : ''))
   );
 }
 
@@ -2201,16 +2205,23 @@ function setFormType(type) {
   $('#simplePanel').hidden = isInv;
   $('#invPanel').hidden = !isInv;
   $('#formError').hidden = true;
+  view.catsOpen = false;
   if (isInv) {
     renderInvForm();
+    updateQuickUI();
     return;
   }
   updateRepeatUI();
   const amount = $('#amountInput');
   amount.classList.toggle('expense', type === 'expense');
   amount.classList.toggle('income', type === 'income');
-  if (!pickableCats(type, view.formCat).some((c) => c.id === view.formCat)) view.formCat = CATEGORIES[type][0].id;
+  if (!pickableCats(type, view.formCat).some((c) => c.id === view.formCat)) {
+    view.formCat = catsByUse(type)[0].id;
+    view.catPicked = false;
+    dropChipNote();
+  }
   renderCatGrid();
+  updateQuickUI();
 }
 
 /**
@@ -2225,23 +2236,263 @@ function catColumns(n) {
   return 0;
 }
 
+/** Una nota elegida de los botones es de su categoría: al cambiar, se quita (la escrita a mano no). */
+function dropChipNote() {
+  const input = $('#noteInput');
+  if (view.noteFromChip && input.value === view.noteFromChip) input.value = '';
+  view.noteFromChip = '';
+}
+
 function renderCatGrid() {
   const grid = $('#catGrid');
-  const cols = catColumns(CATEGORIES[view.formType].length);
+  const all = catsByUse(view.formType, view.formCat);
+  // En el formulario rápido, solo las más usadas y "Más" (dos filas de 4)
+  const short = isQuick() && !view.catsOpen && all.length > 8;
+  const cats = short ? quickCats(all) : all;
+  const cols = short ? 4 : catColumns(CATEGORIES[view.formType].length);
   grid.style.gridTemplateColumns = cols ? `repeat(${cols}, minmax(0, 1fr))` : '';
   grid.classList.toggle('wide', cols > 0 && cols <= 3); // pocas columnas: botones en horizontal
+  grid.classList.toggle('compact', isQuick());
   grid.replaceChildren(
-    ...pickableCats(view.formType, view.formCat).map((c) =>
+    ...cats.map((c) =>
       el('button', {
         type: 'button',
         class: 'cat-btn' + (c.id === view.formCat ? ' active' : '') + (c.name.length > 12 ? ' long' : ''),
         disabled: view.readOnly,
-        onclick: () => { view.formCat = c.id; renderCatGrid(); },
+        onclick: () => {
+          if (isQuick() && c.id !== view.formCat) dropChipNote();
+          view.formCat = c.id;
+          view.catPicked = true;
+          view.catsOpen = false;
+          renderCatGrid();
+          updateQuickUI();
+        },
       },
         el('span', { class: 'cat-icon', style: `background:${c.color}26` }, c.icon),
         el('span', {}, c.name))
-    )
+    ),
+    ...(short
+      ? [el('button', {
+          type: 'button', class: 'cat-btn more', 'aria-label': 'Ver todas las categorías',
+          onclick: () => { view.catsOpen = true; renderCatGrid(); updateQuickUI(); $('#txForm').scrollTop = 0; },
+        }, el('span', { class: 'cat-icon', 'aria-hidden': 'true' }, '⋯'), el('span', {}, 'Más'))]
+      : [])
   );
+}
+
+/* ---------- Formulario rápido (gastos e ingresos) ----------
+ * Todo cabe en una pantalla: importe con teclado propio, frecuentes, las categorías
+ * más usadas y una fila con fecha, compartir y repetir.
+ * También sirve para los fijos; solo las inversiones usan el formulario completo.
+ */
+const coarsePointer = matchMedia('(pointer: coarse)').matches; // pantalla táctil
+
+function isQuick() {
+  return view.formType !== 'investment' && !view.readOnly && !view.editingInvId;
+}
+
+/**
+ * Cuánto pesa un uso según lo reciente que sea: hoy 1, hace 2 meses la mitad, hace 4 un cuarto…
+ * Así lo que se deja de usar va bajando solo y lo nuevo sube enseguida.
+ */
+const USE_HALF_LIFE = 60; // días
+function useWeight(ds) {
+  const days = Math.max(0, (Date.now() - strToDate(ds).getTime()) / 86400000);
+  return Math.pow(0.5, days / USE_HALF_LIFE);
+}
+
+/** Lo apuntado a mano de un tipo (sin lo automático: fijos y ventas de inversiones). */
+const manualTx = (type) => state.transactions.filter((t) => t.type === type && !t.investmentId && !t.recurringId);
+
+/** Categorías de más a menos usada; si empatan, en su orden de siempre. */
+function catsByUse(type, current) {
+  const use = new Map();
+  for (const t of manualTx(type)) use.set(t.category, (use.get(t.category) || 0) + useWeight(t.date));
+  return pickableCats(type, current)
+    .map((c, i) => ({ c, i, n: use.get(c.id) || 0 }))
+    .sort((a, b) => b.n - a.n || a.i - b.i)
+    .map((x) => x.c);
+}
+
+/** Las 7 más usadas. La elegida sale siempre: si no es de las 7, ocupa el último sitio. */
+function quickCats(all) {
+  const top = all.slice(0, 7);
+  if (!top.some((c) => c.id === view.formCat)) {
+    const cur = all.find((c) => c.id === view.formCat);
+    if (cur) top[6] = cur;
+  }
+  return top;
+}
+
+/** Notas más usadas de la categoría elegida. Lo que ya es un fijo no hace falta: se apunta solo. */
+function frequentNotes() {
+  const fixed = new Set(state.recurring.filter((r) => r.active && r.note).map((r) => fold(r.note.trim())));
+  const map = new Map();
+  for (const t of manualTx(view.formType)) {
+    const note = t.note.trim();
+    const key = fold(note);
+    if (!note || t.category !== view.formCat || fixed.has(key)) continue;
+    const s = map.get(key) || { note, category: t.category, use: 0, last: '' };
+    s.use += useWeight(t.date);
+    if (t.date >= s.last) { s.last = t.date; s.note = note; } // se escribe como la última vez
+    map.set(key, s);
+  }
+  return [...map.values()].sort((a, b) => b.use - a.use || b.last.localeCompare(a.last)).slice(0, 10);
+}
+
+/**
+ * Fila bajo la nota: las más usadas de la categoría elegida o, mientras se escribe, todo lo
+ * que se haya puesto alguna vez y empiece así. Siempre en el mismo sitio, sin mover nada.
+ */
+function renderFrequent() {
+  const row = $('#freqRow');
+  const input = $('#noteInput');
+  const typing = document.activeElement === input && !!input.value.trim();
+  row.hidden = !isQuick();
+  if (row.hidden) return;
+  const list = typing ? noteSuggestions(input.value, view.formType, view.formCat, view.catPicked) : frequentNotes();
+  const note = fold(input.value.trim());
+  const mode = typing ? 'typing' : view.formCat;
+  const x = row.dataset.mode === mode ? row.scrollLeft : 0; // al cambiar de categoría, desde el principio
+  row.dataset.mode = mode;
+  if (!list.length) {
+    row.replaceChildren(el('span', { class: 'freq-empty' },
+      typing ? 'Nota nueva' : `Aquí saldrán tus notas de ${catById(view.formCat).name}`));
+    return;
+  }
+  row.replaceChildren(...list.map((s) => {
+    const cat = catById(s.category);
+    const on = !typing && fold(s.note) === note && s.category === view.formCat;
+    return el('button', {
+      type: 'button', class: 'note-chip' + (on ? ' active' : ''), 'aria-pressed': String(on), 'aria-label': `${s.note}, ${cat.name}`,
+      onclick: () => {
+        input.value = on ? '' : s.note;
+        view.noteFromChip = input.value;
+        view.formCat = s.category;
+        input.blur();
+        renderCatGrid();
+        updateQuickUI();
+      },
+    }, el('span', { 'aria-hidden': 'true' }, cat.icon), s.note);
+  }));
+  row.scrollLeft = x;
+}
+
+/** Con el dedo ya se desplaza sola; esto permite arrastrarla también con el ratón. */
+function dragToScroll(row) {
+  let from = null, moved = false;
+  row.addEventListener('pointerdown', (e) => {
+    moved = false;
+    if (e.pointerType === 'mouse' && e.button === 0) from = { x: e.clientX, left: row.scrollLeft };
+  });
+  window.addEventListener('pointermove', (e) => {
+    if (!from) return;
+    if (Math.abs(e.clientX - from.x) > 4) moved = true;
+    if (moved) row.scrollLeft = from.left - (e.clientX - from.x);
+  });
+  window.addEventListener('pointerup', () => { from = null; });
+  row.addEventListener('click', (e) => { if (moved) { e.preventDefault(); e.stopPropagation(); moved = false; } }, true);
+  row.addEventListener('wheel', (e) => {
+    if (Math.abs(e.deltaY) <= Math.abs(e.deltaX) || row.scrollWidth <= row.clientWidth) return;
+    e.preventDefault();
+    row.scrollLeft += e.deltaY;
+  }, { passive: false });
+}
+
+/** "dic 2026" */
+const shortMonth = (ym) => (isMonth(ym) ? `${MONTHS_SHORT[Number(ym.slice(5)) - 1].toLowerCase()} ${ym.slice(0, 4)}` : '…');
+
+/** Qué va a pasar al guardar un fijo, en una línea. */
+function ruleSummary() {
+  if (view.editingRuleId) return 'Cambia lo próximo, no lo ya apuntado';
+  const day = parseInt($('#repeatDay').value, 10) || 1;
+  const start = $('#repeatStart').value;
+  if (!isMonth(start)) return `El día ${day} de cada mes`;
+  const due = dueDates({ day, start, lastMonth: '' });
+  if (!due.length) return `El primero, el ${shortDate(ruleDate({ day }, start))}`;
+  if (due.length === 1) return `Ahora se apunta el de ${monthName(due[0].slice(0, 7)).toLowerCase()}; luego, solo`;
+  return `Ahora se apuntan ${due.length}, desde ${shortMonth(due[0].slice(0, 7))}`;
+}
+
+/** Pone el formulario en modo rápido o completo y refresca la fila de botones. */
+function updateQuickUI() {
+  const quick = isQuick();
+  const form = $('#txForm');
+  form.classList.toggle('quick', quick);
+  form.classList.toggle('cats-open', quick && !!view.catsOpen);
+  // La nota es el mismo campo en los dos formularios: en el rápido va justo debajo del importe
+  const noteCard = $('#noteCard'), slot = $('#quickNoteSlot');
+  if (quick && noteCard.parentNode !== slot) slot.append(noteCard);
+  else if (!quick && noteCard.parentNode === slot) $('#shareCard').before(noteCard);
+  $('#noteInput').placeholder = quick ? 'Nota (opcional)' : 'Opcional';
+  $('#numpad').hidden = !quick;
+  // El calendario del día y el de los meses se abren en el sitio del teclado numérico
+  const picks = $('#numpadPick'), dayPanel = $('#dayPanel'), startPanel = $('#startPanel');
+  if (quick && dayPanel.parentNode !== picks) picks.append(dayPanel, startPanel);
+  else if (!quick && dayPanel.parentNode === picks) { $('#repeatDayRow').after(dayPanel); $('#repeatStartRow').after(startPanel); }
+  $('#numpadKeys').hidden = quick && isRuleForm() && !!openPicker;
+  $('#quickRow').hidden = !quick;
+  const amount = $('#amountInput');
+  amount.inputMode = quick ? 'none' : 'decimal'; // con teclado propio no hace falta el de iOS
+  amount.classList.toggle('fresh', quick && !!view.amountFresh && !!amount.value);
+  renderFrequent();
+  if (!quick) return;
+
+  // Al repetir cada mes, el botón de la fecha deja paso al día y al mes de inicio
+  const rule = isRuleForm();
+  $('#quickDateChip').hidden = rule;
+  for (const [id, which, text] of [
+    ['#quickDay', 'day', `Día ${$('#repeatDay').value}`],
+    ['#quickStart', 'start', `Desde ${shortMonth($('#repeatStart').value).replace(' ' + todayStr().slice(0, 4), '').replace(' 20', ' ’')}`],
+  ]) {
+    $(id).hidden = !rule;
+    $(id).textContent = text;
+    $(id).classList.toggle('active', openPicker === which);
+    $(id).setAttribute('aria-expanded', String(openPicker === which));
+  }
+  const active = $('#quickActive');
+  active.hidden = !view.editingRuleId;
+  active.textContent = $('#ruleActive').checked ? '▶︎ Activo' : '⏸ Pausado';
+  active.setAttribute('aria-pressed', String($('#ruleActive').checked));
+  $('#quickRepeat').textContent = rule ? '🔁 Mensual' : '🔁 Repetir';
+  $('#quickRepeat').classList.toggle('active', rule);
+  $('#quickRepeat').setAttribute('aria-pressed', String(rule));
+
+  const ds = $('#dateInput').value;
+  $('#quickDate').value = ds;
+  $('#quickDateLabel').textContent = `📅 ${isDate(ds) ? (ds.slice(0, 4) === todayStr().slice(0, 4) ? compactDay(ds) : shortDate(ds)) : 'Fecha'}`;
+  $('#quickDateChip').classList.toggle('active', ds !== todayStr());
+  const share = $('#quickShare');
+  share.hidden = $('#shareCard').hidden;
+  share.classList.toggle('active', $('#shareToggle').checked);
+  share.setAttribute('aria-pressed', String($('#shareToggle').checked));
+  $('#quickRepeat').hidden = $('#repeatToggleRow').hidden || $('#repeatCard').hidden;
+  updateSharedLook();
+}
+
+/** Tecla del teclado propio: cifras, coma o borrar. */
+function pressNumKey(k) {
+  const input = $('#amountInput');
+  let v = input.value;
+  if (k === 'del') v = view.amountFresh ? '' : v.slice(0, -1);
+  else {
+    if (view.amountFresh) v = ''; // al editar, la primera cifra sustituye al importe
+    if (k === ',') { if (!v.includes(',')) v = (v || '0') + ','; }
+    else if (v === '0') v = k;
+    else if (v.includes(',') ? v.split(',')[1].length < 2 : v.length < 7) v += k;
+  }
+  view.amountFresh = false;
+  input.value = v;
+  input.dispatchEvent(new Event('input'));
+}
+
+function buildNumpad() {
+  const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', ',', '0', 'del'];
+  $('#numpadKeys').replaceChildren(...keys.map((k) =>
+    el('button', {
+      type: 'button', class: 'num-key' + (k === 'del' ? ' del' : ''), 'aria-label': k === 'del' ? 'Borrar' : k === ',' ? 'Coma' : k,
+      onclick: () => pressNumKey(k),
+    }, k === 'del' ? '⌫' : k)));
 }
 
 function renderInvForm() {
@@ -2263,7 +2514,43 @@ function isRuleForm() {
   return !(view.formType === 'investment' && view.invOp === 'sell');
 }
 
+/** Un gasto compartido se distingue a simple vista: colores de los dos, título y reparto en Guardar. */
+function updateSharedLook() {
+  const editing = !!view.editingSharedId;
+  const on = editing || (!$('#shareCard').hidden && $('#shareToggle').checked);
+  $('#txForm').classList.toggle('is-shared', on);
+  if (!profile) return;
+  const other = partnerOf();
+  const title = $('#sheetTitle');
+  if (!view.editingId && !view.editingInvId && !editing) {
+    title.textContent = view.editingRuleId ? 'Editar fijo' : isRuleForm() ? (on ? 'Fijo compartido' : 'Nuevo fijo') : on ? `A medias con ${other.name}` : 'Nuevo';
+  }
+  $('#quickShare').textContent = on ? `👥 Con ${other.name}` : '👥 Compartir';
+  const base = $('#saveBtn').textContent;
+  const rule = isRuleForm();
+  if (!on) {
+    $('#numpadSave').replaceChildren(...(rule ? [el('span', {}, 'Guardar fijo'), el('small', {}, ruleSummary())] : [base]));
+    return;
+  }
+  const amount = parseAmount($('#amountInput').value);
+  const item = editing && sharedById(view.editingSharedId);
+  let parts = 'La mitad cada uno';
+  if (amount > 0) {
+    const { mine, partner } = splitHalf(amount);
+    const iPaid = !item || item.from === profile.id;
+    parts = `${profile.emoji} Tú ${fmt(iPaid ? mine : partner)}  ·  ${other.emoji} ${other.name} ${fmt(iPaid ? partner : mine)}`;
+  }
+  $('#numpadSave').replaceChildren(
+    el('span', {}, editing ? base : rule ? 'Guardar fijo compartido' : 'Guardar y compartir'),
+    el('small', {}, parts));
+}
+
 function updateShareUI() {
+  refreshShareHint();
+  updateSharedLook();
+}
+
+function refreshShareHint() {
   const can = !!profile && view.formType === 'expense' && !view.editingId && !view.editingInvId && !view.editingSharedId;
   $('#shareCard').hidden = !can;
   const hint = $('#shareHint');
@@ -2271,8 +2558,8 @@ function updateShareUI() {
   const other = partnerOf();
   $('#shareLabel').textContent = `👥 Compartir con ${other.name}`;
   const on = $('#shareToggle').checked;
-  hint.hidden = !on;
-  if (!on) return;
+  hint.hidden = !on || isQuick(); // en el rápido, el reparto va en el botón Guardar
+  if (hint.hidden) return;
   const amount = parseAmount($('#amountInput').value);
   const split = amount > 0 ? splitHalf(amount) : null;
   const parts = split ? `tú ${fmt(split.mine)} y ${other.name} ${fmt(split.partner)}` : 'la mitad cada uno';
@@ -2296,9 +2583,7 @@ function updateRepeatUI() {
   $('#ruleActiveRow').hidden = !view.editingRuleId;
   $('#dateCard').hidden = rule;
   renderRepeatPickers();
-  if (!view.editingId && !view.editingInvId && !view.editingSharedId) {
-    $('#sheetTitle').textContent = view.editingRuleId ? 'Editar fijo' : rule ? 'Nuevo fijo' : 'Nuevo';
-  }
+  updateSharedLook();
 
   // Inversión periódica: importe fijo cada mes en lugar de cantidad
   const invRule = rule && view.formType === 'investment';
@@ -2363,7 +2648,7 @@ function renderRepeatPickers() {
             type: 'button',
             class: 'pk-btn' + (i + 1 === day ? ' active' : '') + (ds === today ? ' today' : ''),
             'aria-label': `Día ${i + 1}`,
-            onclick: () => { $('#repeatDay').value = String(i + 1); openPicker = null; updateRepeatUI(); },
+            onclick: () => { $('#repeatDay').value = String(i + 1); openPicker = null; updateRepeatUI(); updateQuickUI(); },
           }, String(i + 1));
         })),
       day > 28
@@ -2396,6 +2681,7 @@ function renderRepeatPickers() {
               if ((parseInt($('#repeatDay').value, 10) || 1) > dim) $('#repeatDay').value = String(dim);
               openPicker = null;
               updateRepeatUI();
+              updateQuickUI();
             },
           }, label);
         })));
@@ -2409,10 +2695,12 @@ function togglePicker(which) {
     pickerYear = Number((isMonth(v) ? v : todayStr()).slice(0, 4));
   }
   renderRepeatPickers();
+  updateQuickUI();
 }
 
 function setRepeat(on) {
   view.ruleMode = on;
+  openPicker = null;
   $('#repeatToggle').checked = on;
   if (on) {
     // Por defecto repite el día y el mes de la fecha elegida
@@ -2426,6 +2714,9 @@ function setRepeat(on) {
   }
   $('#formError').hidden = true;
   updateRepeatUI();
+  if (view.formType !== 'investment') renderCatGrid();
+  updateQuickUI();
+  $('#txForm').scrollTop = 0;
 }
 
 /* ---------- Buscador de acciones / ETFs / criptos ---------- */
@@ -2840,6 +3131,10 @@ function resetSheet() {
   view.editingRuleId = null;
   view.buyOrder = [];
   view.editingSharedId = null;
+  view.catsOpen = false;
+  view.catPicked = false; // ¿ha elegido la categoría a mano?
+  view.noteFromChip = '';
+  view.amountFresh = false;
   openPicker = null;
   $('#repeatToggle').checked = false;
   $('#shareToggle').checked = false;
@@ -2867,7 +3162,7 @@ function openSheet(tx = null) {
   if (isLive(linked)) return openSharedItem(linked);
   resetSheet();
   view.editingId = tx ? tx.id : null;
-  view.formCat = tx ? tx.category : CATEGORIES.expense[0].id;
+  view.formCat = tx ? tx.category : catsByUse('expense')[0].id; // la más usada
   $('#sheetTitle').textContent = tx ? 'Editar movimiento' : 'Nuevo';
   $('#amountInput').value = tx ? centsToInput(tx.amount) : '';
   $('#dateInput').value = tx ? tx.date : defaultDate();
@@ -2885,8 +3180,11 @@ function openSheet(tx = null) {
   }
   setFormType(tx ? tx.type : 'expense');
   if (view.readOnly) setSheetDisabled(true);
+  view.amountFresh = !!tx;
+  updateQuickUI();
   openBackdrop();
-  if (!tx) $('#amountInput').focus();
+  $('#txForm').scrollTop = 0;
+  if (!tx && !coarsePointer) $('#amountInput').focus(); // en el móvil ya está el teclado propio
 }
 
 function openInvSheet(op) {
@@ -2951,7 +3249,7 @@ function openRuleSheet(rule = null) {
   $('#dateInput').value = defaultDate();
   $('#deleteBtn').hidden = !rule;
   $('#deleteBtn').textContent = 'Eliminar fijo';
-  view.formCat = CATEGORIES.expense[0].id;
+  view.formCat = catsByUse('expense')[0].id;
   let type = 'expense';
   if (rule) {
     type = rule.kind;
@@ -2974,7 +3272,10 @@ function openRuleSheet(rule = null) {
   }
   setFormType(type);
   $('#opSeg').hidden = true; // un fijo de inversión siempre es una compra
+  view.amountFresh = !!rule;
+  updateQuickUI();
   openBackdrop();
+  $('#txForm').scrollTop = 0;
 }
 
 function closeSheet() {
@@ -2988,11 +3289,24 @@ function showFormError(msg) {
   const e = $('#formError');
   e.textContent = msg;
   e.hidden = false;
+  // Solo se mueve el panel (scrollIntoView puede descolocar la página en iOS), y por encima del teclado numérico
+  const sheet = e.closest('.sheet');
+  const limit = $('#numpad').hidden ? sheet.getBoundingClientRect().bottom : $('#numpad').getBoundingClientRect().top;
+  const top = sheet.querySelector('.sheet-header').getBoundingClientRect().bottom;
+  const box = e.getBoundingClientRect();
+  if (box.bottom > limit) sheet.scrollTop += box.bottom - limit + 8;
+  else if (box.top < top) sheet.scrollTop -= top - box.top + 8;
 }
 
+let saving = false; // evita guardar dos veces con un doble toque
 async function submitForm(ev) {
   ev.preventDefault();
-  if (view.readOnly) return;
+  if (view.readOnly || saving) return;
+  saving = true;
+  try { await saveForm(); } finally { saving = false; }
+}
+
+async function saveForm() {
   if (view.editingSharedId) {
     let result = false;
     const done = await withSharedGuard(() => { result = saveSharedEdit(); if (result) save(); });
@@ -3418,11 +3732,11 @@ function searchRow(t) {
   const signed = t.type === 'expense' ? -t.amount : t.amount;
   const linked = t.investmentId && invById(t.investmentId);
   const day = strToDate(t.date).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' }).replace('.', '');
-  return el('button', { class: 'tx', type: 'button', onclick: () => (linked ? openInvSheet(linked) : openSheet(t)) },
+  return el('button', { class: 'tx' + (t.sharedId && isLive(sharedById(t.sharedId)) ? ' shared' : ''), type: 'button', onclick: () => (linked ? openInvSheet(linked) : openSheet(t)) },
     el('span', { class: 'cat-icon', style: `background:${cat.color}26` }, cat.icon),
     el('span', { class: 'tx-main' },
       el('div', { class: 'tx-title' }, t.note || cat.name),
-      el('div', { class: 'tx-note' }, sharedMark(t) + (t.recurringId ? '🔁 ' : '') + day + (t.note ? ` · ${cat.name}` : ''))),
+      el('div', { class: 'tx-note' }, (t.recurringId ? '🔁 ' : '') + day + (t.note ? ` · ${cat.name}` : '')), sharedTag(t)),
     el('span', { class: 'tx-amount' + (t.type === 'income' ? (signed < 0 ? ' neg' : ' pos') : '') }, fmtSigned(signed)));
 }
 
@@ -3474,28 +3788,30 @@ function renderSearch() {
  * Sin texto: las más repetidas de la categoría elegida. Con texto: las que empiezan
  * igual (o tienen una palabra que empieza igual), primero las más usadas.
  */
-function noteSuggestions(query, type, category) {
+function noteSuggestions(query, type, category, picked = false) {
   const q = fold(query.trim());
   const pickable = new Set(CATEGORIES[type].map((c) => c.id));
   const byNote = new Map();
-  for (const t of state.transactions) {
+  for (const t of manualTx(type)) {
     const note = t.note.trim();
-    if (t.type !== type || !note || t.investmentId || !pickable.has(t.category)) continue;
+    if (!note || !pickable.has(t.category)) continue;
     const key = fold(note);
     let s = byNote.get(key);
     if (!s) byNote.set(key, (s = { key, note, n: 0, last: '', cats: new Map() }));
-    s.n++;
+    s.n += useWeight(t.date);
     if (t.date >= s.last) { s.last = t.date; s.note = note; } // se escribe como la última vez
-    s.cats.set(t.category, (s.cats.get(t.category) || 0) + 1);
+    s.cats.set(t.category, (s.cats.get(t.category) || 0) + useWeight(t.date));
   }
   const out = [];
   for (const s of byNote.values()) {
-    const cat = [...s.cats.entries()].sort((a, b) => b[1] - a[1])[0][0];
+    // Si la categoría se ha elegido a mano y la nota ya se usó en ella, se respeta
+    const cat = picked && s.cats.has(category) ? category : [...s.cats.entries()].sort((a, b) => b[1] - a[1])[0][0];
     const rank = !q ? (cat === category ? 0 : -1) : s.key.startsWith(q) ? 0 : s.key.includes(' ' + q) ? 1 : -1;
     if (rank < 0 || (s.key === q && cat === category)) continue; // ya está escrita tal cual
     out.push({ note: s.note, category: cat, n: s.n, last: s.last, rank });
   }
-  return out.sort((a, b) => a.rank - b.rank || b.n - a.n || b.last.localeCompare(a.last)).slice(0, 6);
+  const other = (x) => (x.category === category ? 0 : 1); // primero las de la categoría elegida
+  return out.sort((a, b) => a.rank - b.rank || other(a) - other(b) || b.n - a.n || b.last.localeCompare(a.last)).slice(0, 10);
 }
 
 function closeNoteSug() {
@@ -3505,6 +3821,7 @@ function closeNoteSug() {
 
 function renderNoteSug() {
   const input = $('#noteInput');
+  if (isQuick()) { closeNoteSug(); renderFrequent(); return; }
   if (document.activeElement !== input || view.readOnly || view.formType === 'investment' || $('#simplePanel').hidden) return closeNoteSug();
   const list = noteSuggestions(input.value, view.formType, view.formCat);
   if (!list.length) return closeNoteSug();
@@ -3587,10 +3904,41 @@ function bindEvents() {
   $('#fab').addEventListener('click', () => {
     openSheet();
     // Desde Compartidos, el gasto nuevo ya viene marcado para compartir
-    if (view.tab === 'shared') { $('#shareToggle').checked = true; updateShareUI(); }
+    if (view.tab === 'shared') { $('#shareToggle').checked = true; updateShareUI(); updateQuickUI(); }
   });
-  $('#shareToggle').addEventListener('change', updateShareUI);
-  $('#amountInput').addEventListener('input', updateShareUI);
+  $('#shareToggle').addEventListener('change', () => { updateShareUI(); updateQuickUI(); });
+  $('#amountInput').addEventListener('input', () => {
+    view.amountFresh = false;
+    $('#amountInput').classList.remove('fresh');
+    updateShareUI();
+  });
+  buildNumpad();
+  dragToScroll($('#freqRow'));
+  // Al tocar cualquier otra cosa se deja de escribir la nota y vuelve el teclado numérico
+  $('#txForm').addEventListener('click', (e) => {
+    const note = $('#noteInput');
+    if (isQuick() && document.activeElement === note && !e.target.closest('#noteCard, #freqRow')) note.blur();
+    // Tocar fuera del calendario lo cierra y vuelven los números (isConnected: lo tocado dentro se repinta)
+    if (isQuick() && openPicker && e.target.isConnected && !e.target.closest('#numpad, #quickRow')) togglePicker(openPicker);
+  });
+  $('#quickShare').addEventListener('click', () => {
+    $('#shareToggle').checked = !$('#shareToggle').checked;
+    updateShareUI();
+    updateQuickUI();
+  });
+  $('#quickRepeat').addEventListener('click', () => setRepeat(!isRuleForm()));
+  $('#quickDay').addEventListener('click', () => togglePicker('day'));
+  $('#quickStart').addEventListener('click', () => togglePicker('start'));
+  $('#quickActive').addEventListener('click', () => { $('#ruleActive').checked = !$('#ruleActive').checked; updateQuickUI(); });
+  $('#quickDate').addEventListener('change', (e) => {
+    if (isDate(e.target.value)) $('#dateInput').value = e.target.value;
+    updateQuickUI();
+  });
+  // En el ordenador, tocar el botón abre el calendario
+  $('#quickDate').addEventListener('click', (e) => { try { e.target.showPicker(); } catch (_) { /* iOS ya lo abre */ } });
+  $('#noteInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && isQuick()) { e.preventDefault(); e.target.blur(); } // vuelve al formulario, no guarda
+  });
   $$('[data-bell]').forEach((b) => b.addEventListener('click', openNotifs));
   $('#notifClose').addEventListener('click', () => closeNotifs());
   $('#notifBackdrop').addEventListener('click', (e) => { if (e.target.id === 'notifBackdrop') closeNotifs(); });
@@ -3714,7 +4062,9 @@ function bindEvents() {
   $('#noteInput').addEventListener('input', renderNoteSug);
   // Con retardo: si se toca una sugerencia u otro campo, el toque llega antes de que se muevan
   $('#noteInput').addEventListener('blur', () => setTimeout(() => {
-    if (document.activeElement !== $('#noteInput')) closeNoteSug();
+    if (document.activeElement === $('#noteInput')) return;
+    closeNoteSug();
+    if (isQuick() && !$('#backdrop').hidden) renderFrequent();
   }, 250));
   $('#appVersion').textContent = APP_VERSION;
   $('#updateBtn').addEventListener('click', updateNow);
@@ -3730,9 +4080,14 @@ function bindEvents() {
 /* ---------- Arranque ---------- */
 /* iOS no encoge la pantalla al sacar el teclado: se ajustan las hojas al hueco visible
    para que el importe (y el campo que se está escribiendo) no queden escondidos. */
+let fullView = { w: 0, h: 0 }; // alto de la pantalla sin teclado
 function fitViewport() {
   const vv = window.visualViewport;
   if (!vv) return;
+  if (Math.abs(vv.width - fullView.w) > 1) fullView = { w: vv.width, h: 0 }; // se ha girado
+  fullView.h = Math.max(fullView.h, vv.height);
+  // Con el teclado de iOS abierto, ocupa el sitio del numérico y lo demás se queda donde estaba
+  $('#txForm').classList.toggle('kbd', fullView.h - vv.height > 120);
   const root = document.documentElement.style;
   root.setProperty('--vv-h', vv.height + 'px');
   root.setProperty('--vv-top', vv.offsetTop + 'px');

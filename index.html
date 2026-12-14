@@ -305,7 +305,22 @@
       <!-- Gasto / ingreso -->
       <div id="simplePanel">
         <input id="amountInput" class="amount-input" type="text" inputmode="decimal" placeholder="0,00" autocomplete="off" aria-label="Importe">
+        <div id="quickNoteSlot"></div><!-- aquí va la nota en el formulario rápido -->
+        <!-- Notas más usadas de la categoría (o sugerencias mientras se escribe) -->
+        <div class="freq-row" id="freqRow" aria-label="Frecuentes" hidden></div>
         <div class="cat-grid" id="catGrid"></div>
+        <!-- Fecha, compartir y repetir en una sola fila -->
+        <div class="quick-row" id="quickRow" hidden>
+          <span class="quick-chip" id="quickDateChip">
+            <span id="quickDateLabel"></span>
+            <input type="date" id="quickDate" aria-label="Fecha">
+          </span>
+          <button type="button" class="quick-chip" id="quickDay" hidden></button>
+          <button type="button" class="quick-chip" id="quickStart" hidden></button>
+          <button type="button" class="quick-chip" id="quickShare">👥 Compartir</button>
+          <button type="button" class="quick-chip" id="quickRepeat">🔁 Repetir</button>
+          <button type="button" class="quick-chip" id="quickActive" hidden></button>
+        </div>
       </div>
 
       <!-- Inversión -->
@@ -369,7 +384,7 @@
 
       <p class="sheet-hint info" id="invInfo" hidden></p>
 
-      <div class="card list-group">
+      <div class="card list-group" id="noteCard">
         <label class="row">
           <span>Nota</span>
           <input id="noteInput" type="text" placeholder="Opcional" maxlength="120" autocomplete="off" enterkeyhint="done">
@@ -421,6 +436,13 @@
       </div>
 
       <button type="button" class="delete-btn" id="deleteBtn" hidden>Eliminar movimiento</button>
+
+      <!-- Teclado propio para el importe: siempre a la vista, sin el de iOS -->
+      <div class="numpad" id="numpad" hidden>
+        <div class="numpad-keys" id="numpadKeys"></div>
+        <div id="numpadPick"></div>
+        <button type="submit" class="numpad-save" id="numpadSave">Guardar</button>
+      </div>
     </form>
   </div>
 

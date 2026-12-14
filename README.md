@@ -4,6 +4,9 @@ App web instalable para registrar gastos e ingresos. Funciona sin conexión y gu
 
 ## Funciones
 - Gastos e ingresos con categoría, fecha y nota (pulsa un movimiento para editarlo o borrarlo)
+- Formulario rápido en una sola pantalla, con teclado numérico propio. Las categorías y las notas de la categoría
+  elegida salen de más a menos usadas (lo reciente pesa más: cada 60 días un uso cuenta la mitad) y, al escribir
+  una nota, se sugiere cualquiera que se haya puesto antes
 - Selector directo de los 12 meses; las flechas cambian de año
 - Resumen del mes: cifras clave, comparación con la media del resto de meses y desglose por categoría
 - Resumen anual con gráficos: ingresos y gastos por mes, ahorro mensual, gastos por categoría y tabla por mes
@@ -26,7 +29,7 @@ App web instalable para registrar gastos e ingresos. Funciona sin conexión y gu
 - Modo oscuro automático
 
 ## Fijos (movimientos que se repiten cada mes)
-- Se crean activando **Repetir cada mes** (apagado por defecto) al añadir un gasto, ingreso o compra.
+- Se crean con **Repetir** al añadir un gasto o ingreso, o activando **Repetir cada mes** en una compra.
 - Cada fijo tiene un mes de inicio y un día. El selector de día muestra el calendario real del mes de inicio
   (febrero con 28 o 29 días según el año); en los meses sin ese día (p. ej. 31) se apunta el último día.
 - Una PWA no puede ejecutarse en segundo plano: los fijos se apuntan al abrir la app (o al volver a ella)
@@ -57,7 +60,7 @@ App web instalable para registrar gastos e ingresos. Funciona sin conexión y gu
   - **Rechazar**: no se le apunta nada y a quien pagó se le apunta el gasto entero.
 - Fijos compartidos: se aceptan una vez; después, cada mes se apunta la mitad a cada uno automáticamente.
 - Pestaña **Compartidos**: saldo (quién debe a quién), registrar pagos para saldar cuentas, pendientes,
-  fijos compartidos e historial por mes. Tocar un gasto lo elimina para los dos; tocar un fijo deja de compartirlo.
+  fijos compartidos e historial por mes. Tocar un gasto o un fijo lo abre para modificarlo.
 - Modificar: al tocar un gasto compartido (en Compartidos o en Movimientos) se puede cambiar importe, categoría,
   fecha y nota. Si el otro ya lo había aceptado, el cambio es una propuesta: le llega una notificación con
   el antes → después para aceptarla o rechazarla, y mientras tanto todo sigue como estaba.
