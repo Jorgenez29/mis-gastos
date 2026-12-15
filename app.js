@@ -6,7 +6,7 @@
  * Importes en céntimos (enteros) para evitar errores de redondeo.
  * ========================================================= */
 
-const APP_VERSION = '26'; // el mismo número que CACHE en sw.js
+const APP_VERSION = '27'; // el mismo número que CACHE en sw.js
 const STORAGE_KEY = 'gastos-app-v1';
 
 /* Perfiles: cada uno con sus propios datos. Jorge conserva la clave original (los datos ya existentes). */
@@ -671,13 +671,17 @@ function showLockChoose({ link = false } = {}) {
 
 /** Pedir el PIN. Con { fixed: true } (iPhone vinculado) no hay botón de volver. */
 function showLockPin(p, { fixed = false } = {}) {
+  // Al arrancar se pide el PIN con lo guardado en el iPhone y, al responder la nube, se vuelve
+  // a pedir: si es el mismo perfil, se conserva lo que ya se haya tecleado
+  const same = !$('#lockPin').hidden && lockState.pick && lockState.pick.id === p.id;
+  const typed = same ? lockState.pin : '';
   showLockPanel('lockPin');
   lockState.pick = p;
-  lockState.pin = '';
+  lockState.pin = typed;
   document.documentElement.dataset.profile = p.id; // colores del perfil elegido
   $('#lockBack').hidden = fixed;
   $('#lockWho').replaceChildren(avatar(p, 'avatar big'), el('div', { class: 'lock-name' }, p.name));
-  setLockMsg('Introduce tu contraseña');
+  if (!same) setLockMsg('Introduce tu contraseña');
   drawPinDots();
 }
 
@@ -1592,6 +1596,7 @@ function monthlyAverages(excludeYm) {
     if (m !== excludeYm) months.add(m);
   }
   const n = months.size;
+  const sorted = [...months].sort();
   const sums = { expense: 0, income: 0, cat: { expense: new Map(), income: new Map() } };
   for (const t of state.transactions) {
     if (!months.has(t.date.slice(0, 7))) continue;
@@ -1603,6 +1608,8 @@ function monthlyAverages(excludeYm) {
   const avgMap = (m) => new Map([...m].map(([k, v]) => [k, avg(v)]));
   return {
     n,
+    first: sorted[0],
+    last: sorted[n - 1],
     expense: avg(sums.expense),
     income: avg(sums.income),
     cat: { expense: avgMap(sums.cat.expense), income: avgMap(sums.cat.income) },
@@ -1623,7 +1630,8 @@ function deltaEl(value, avg, higherIsBad, nMonths) {
 }
 
 /** Desglose por categoría del mes, con la media de cada categoría marcada en la barra. */
-function categoryBreakdown(list, type, avgs) {
+function categoryBreakdown(list, type, avgs, opts = {}) {
+  const { period = 'este mes', legend = 'Marca = media mensual de la categoría', compare = true } = opts;
   const higherIsBad = type === 'expense';
   const total = totals(list)[type];
   const byCat = new Map();
@@ -1636,7 +1644,7 @@ function categoryBreakdown(list, type, avgs) {
     .sort((a, b) => b.amount - a.amount || b.avg - a.avg);
   if (!rows.length) {
     return [el('div', { class: 'empty', style: 'padding:16px' },
-      type === 'expense' ? 'Sin gastos este mes.' : 'Sin ingresos este mes.')];
+      type === 'expense' ? `Sin gastos ${period}.` : `Sin ingresos ${period}.`)];
   }
   const scale = Math.max(1, ...rows.map((r) => Math.max(r.amount, r.avg)));
   const nodes = rows.map((r) => {
@@ -1651,11 +1659,11 @@ function categoryBreakdown(list, type, avgs) {
         el('div', { class: 'meta' },
           el('span', {},
             (total > 0 ? pctStr(r.amount / total) + ' del total' : '') +
-            (avgs.n ? `${total > 0 ? ' · ' : ''}media ${fmt(r.avg)}` : '')),
-          deltaEl(r.amount, r.avg, higherIsBad, avgs.n))
+            (avgs.n ? `${total > 0 ? ' · ' : ''}${compare ? 'media' : 'media anual'} ${fmt(r.avg)}` : '')),
+          compare ? deltaEl(r.amount, r.avg, higherIsBad, avgs.n) : null)
       ));
   });
-  if (avgs.n) nodes.push(el('div', { class: 'legend-inline' }, el('i'), 'Marca = media mensual de la categoría'));
+  if (avgs.n) nodes.push(el('div', { class: 'legend-inline' }, el('i'), legend));
   return nodes;
 }
 
@@ -1726,9 +1734,11 @@ function renderStats() {
       : [el('div', { class: 'empty', style: 'padding:16px' }, 'Sin gastos este mes.')])
   );
 
-  $('#avgFootnote').textContent = avgs.n
-    ? `La media se calcula con los otros ${avgs.n} mes${avgs.n === 1 ? '' : 'es'} que tienen movimientos (sin contar ${monthName(ym).toLowerCase()}).`
-    : 'Todavía no hay otros meses con movimientos para calcular la media.';
+  $('#avgNote').textContent = avgs.n
+    ? `Media mensual: se compara con la media de los otros ${avgs.n} mes${avgs.n === 1 ? '' : 'es'} con movimientos` +
+      (avgs.n > 1 ? ` (de ${shortMonth(avgs.first)} a ${shortMonth(avgs.last)}` : ` (${shortMonth(avgs.first)}`) +
+      `; no cuenta ${monthLabel(ym).toLowerCase()}). No es interanual: no se compara solo con los meses de ${monthName(ym).toLowerCase()} de otros años.`
+    : 'La media mensual se calculará cuando haya otros meses con movimientos.';
 }
 
 function kpi(label, value, cls = '', sub = null) {
@@ -1861,28 +1871,23 @@ function yearAverages(years) {
   };
 }
 
-/** Gastos por categoría en barras horizontales, de mayor a menor. */
-function categoryBars(txs, emptyMsg) {
-  const byCat = new Map();
-  let total = 0;
-  for (const t of txs) {
-    if (t.type !== 'expense') continue;
-    byCat.set(t.category, (byCat.get(t.category) || 0) + t.amount);
-    total += t.amount;
+/**
+ * Media anual de cada categoría, con los años terminados (sin el que se compara: así no se
+ * compara consigo mismo). El año en curso no cuenta, porque a medias bajaría la media.
+ */
+function yearCatAverages(exceptYear = null) {
+  const thisYear = todayStr().slice(0, 4);
+  const years = [...new Set(state.transactions.map((t) => t.date.slice(0, 4)))]
+    .filter((y) => y < thisYear && y !== exceptYear).sort();
+  const sums = { expense: new Map(), income: new Map() };
+  for (const t of state.transactions) {
+    if (!years.includes(t.date.slice(0, 4))) continue;
+    sums[t.type].set(t.category, (sums[t.type].get(t.category) || 0) + t.amount);
   }
-  const rows = [...byCat.entries()].sort((a, b) => b[1] - a[1]);
-  if (!rows.length) return [el('div', { class: 'empty', style: 'padding:16px' }, emptyMsg)];
-  return rows.map(([id, amount]) => {
-    const cat = catById(id);
-    return el('div', { class: 'hbar-row' },
-      el('div', { class: 'hbar-label' },
-        el('span', { class: 'hbar-icon' }, cat.icon),
-        el('span', {}, cat.name),
-        el('span', { class: 'hbar-pct' }, pctStr(amount / total))),
-      el('div', { class: 'hbar-value' }, fmt(amount)),
-      el('div', { class: 'hbar-track' },
-        el('span', { class: 'hbar-fill s-expense', style: `width:${(amount / rows[0][1]) * 100}%` })));
-  });
+  const n = years.length;
+  const avgMap = (m) => new Map([...m].map(([k, v]) => [k, Math.round(v / n)]));
+  const label = n === 1 ? `de ${years[0]}` : n === 2 ? `de ${years[0]} y ${years[1]}` : `de ${years[0]} a ${years[n - 1]}`;
+  return { n, label, cat: { expense: avgMap(sums.expense), income: avgMap(sums.income) } };
 }
 
 /** Pestaña Anual: un año concreto o todos juntos. */
@@ -1964,7 +1969,12 @@ function renderGlobal() {
       el('tfoot', {}, el('tr', {}, el('td', {}, 'Total'), amounts({ income, expense, balance }))))
   );
 
-  $('#globalCats').replaceChildren(...categoryBars(state.transactions, 'Sin gastos.'));
+  // Total de todos los años; la marca es lo que se gasta de media en un año en cada categoría
+  const ca = yearCatAverages();
+  $('#globalCats').replaceChildren(...categoryBreakdown(state.transactions, 'expense', ca, {
+    period: 'todavía', compare: false,
+    legend: `Marca = media anual de la categoría (años completos ${ca.label})`,
+  }));
 }
 
 function renderOneYear() {
@@ -2042,7 +2052,12 @@ function renderOneYear() {
   );
 
   // 3) Gastos por categoría en el año (barras horizontales)
-  $('#yearCats').replaceChildren(...categoryBars(yearTx, `Sin gastos en ${year}.`));
+  const ca = yearCatAverages(year);
+  $('#yearCats').replaceChildren(...categoryBreakdown(yearTx, 'expense', ca, {
+    period: `en ${year}`,
+    legend: `Marca = media anual de la categoría en los años completos ${ca.label}` +
+      (year === thisYear ? ` (${year} aún no ha terminado)` : ''),
+  }));
 
   // 4) Tabla por mes (los mismos datos de los gráficos, en texto)
   const tr = (cells, tag = 'td') => el('tr', {}, cells.map((c, i) => el(tag, { class: i ? 'num' : '' }, c)));
@@ -3850,6 +3865,7 @@ let updateReady = false; // ya está descargada una versión nueva; falta recarg
 function applyUpdate() {
   if (!updateReady || $('#lockScreen').hidden) return;
   if ($('#loginEmail').value || $('#loginPass').value) return;
+  if (lockState.pin || lockState.busy) return; // a medio teclear el PIN: se aplicará en el próximo bloqueo
   updateReady = false;
   location.reload();
 }

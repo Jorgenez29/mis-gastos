@@ -1426,3 +1426,6 @@ body.locked { overflow: hidden; }
 #numpadPick .pk-wd { padding: 0; font-size: 11px; }
 #numpadPick .pk-note { margin: 3px 0 0; font-size: 11px; text-align: center; }
 @media (max-height: 700px) { .numpad { --num-h: 31px; } #numpadPick .pk-grid.months .pk-btn { height: 34px; } }
+
+/* Nota que explica con qué se calcula la media */
+.section-note { font-size: 13px; line-height: 1.4; color: var(--muted); margin: -4px 4px 10px; }
