@@ -6,7 +6,7 @@
  * Importes en céntimos (enteros) para evitar errores de redondeo.
  * ========================================================= */
 
-const APP_VERSION = '27'; // el mismo número que CACHE en sw.js
+const APP_VERSION = '28'; // el mismo número que CACHE en sw.js
 const STORAGE_KEY = 'gastos-app-v1';
 
 /* Perfiles: cada uno con sus propios datos. Jorge conserva la clave original (los datos ya existentes). */
@@ -1596,7 +1596,6 @@ function monthlyAverages(excludeYm) {
     if (m !== excludeYm) months.add(m);
   }
   const n = months.size;
-  const sorted = [...months].sort();
   const sums = { expense: 0, income: 0, cat: { expense: new Map(), income: new Map() } };
   for (const t of state.transactions) {
     if (!months.has(t.date.slice(0, 7))) continue;
@@ -1608,8 +1607,6 @@ function monthlyAverages(excludeYm) {
   const avgMap = (m) => new Map([...m].map(([k, v]) => [k, avg(v)]));
   return {
     n,
-    first: sorted[0],
-    last: sorted[n - 1],
     expense: avg(sums.expense),
     income: avg(sums.income),
     cat: { expense: avgMap(sums.cat.expense), income: avgMap(sums.cat.income) },
@@ -1631,7 +1628,7 @@ function deltaEl(value, avg, higherIsBad, nMonths) {
 
 /** Desglose por categoría del mes, con la media de cada categoría marcada en la barra. */
 function categoryBreakdown(list, type, avgs, opts = {}) {
-  const { period = 'este mes', legend = 'Marca = media mensual de la categoría', compare = true } = opts;
+  const { period = 'este mes', legend = 'Marca = media mensual de la categoría', compare = true, perMonth = 0 } = opts;
   const higherIsBad = type === 'expense';
   const total = totals(list)[type];
   const byCat = new Map();
@@ -1659,6 +1656,7 @@ function categoryBreakdown(list, type, avgs, opts = {}) {
         el('div', { class: 'meta' },
           el('span', {},
             (total > 0 ? pctStr(r.amount / total) + ' del total' : '') +
+            (perMonth ? ` · media mensual ${fmt(Math.round(r.amount / perMonth))}` : '') +
             (avgs.n ? `${total > 0 ? ' · ' : ''}${compare ? 'media' : 'media anual'} ${fmt(r.avg)}` : '')),
           compare ? deltaEl(r.amount, r.avg, higherIsBad, avgs.n) : null)
       ));
@@ -1735,10 +1733,8 @@ function renderStats() {
   );
 
   $('#avgNote').textContent = avgs.n
-    ? `Media mensual: se compara con la media de los otros ${avgs.n} mes${avgs.n === 1 ? '' : 'es'} con movimientos` +
-      (avgs.n > 1 ? ` (de ${shortMonth(avgs.first)} a ${shortMonth(avgs.last)}` : ` (${shortMonth(avgs.first)}`) +
-      `; no cuenta ${monthLabel(ym).toLowerCase()}). No es interanual: no se compara solo con los meses de ${monthName(ym).toLowerCase()} de otros años.`
-    : 'La media mensual se calculará cuando haya otros meses con movimientos.';
+    ? 'Media mensual de todos los años de la app (sin contar este mes).'
+    : 'La media se calculará cuando haya otros meses con movimientos.';
 }
 
 function kpi(label, value, cls = '', sub = null) {
@@ -1872,13 +1868,13 @@ function yearAverages(years) {
 }
 
 /**
- * Media anual de cada categoría, con los años terminados (sin el que se compara: así no se
- * compara consigo mismo). El año en curso no cuenta, porque a medias bajaría la media.
+ * Media anual de cada categoría, con los años terminados. El año en curso no cuenta,
+ * porque a medias bajaría la media.
  */
-function yearCatAverages(exceptYear = null) {
+function yearCatAverages() {
   const thisYear = todayStr().slice(0, 4);
   const years = [...new Set(state.transactions.map((t) => t.date.slice(0, 4)))]
-    .filter((y) => y < thisYear && y !== exceptYear).sort();
+    .filter((y) => y < thisYear).sort();
   const sums = { expense: new Map(), income: new Map() };
   for (const t of state.transactions) {
     if (!years.includes(t.date.slice(0, 4))) continue;
@@ -2052,12 +2048,9 @@ function renderOneYear() {
   );
 
   // 3) Gastos por categoría en el año (barras horizontales)
-  const ca = yearCatAverages(year);
-  $('#yearCats').replaceChildren(...categoryBreakdown(yearTx, 'expense', ca, {
-    period: `en ${year}`,
-    legend: `Marca = media anual de la categoría en los años completos ${ca.label}` +
-      (year === thisYear ? ` (${year} aún no ha terminado)` : ''),
-  }));
+  // Total del año y, debajo, lo que sale al mes en ese año (sin comparar con otros años)
+  const noAvg = { n: 0, cat: { expense: new Map(), income: new Map() } };
+  $('#yearCats').replaceChildren(...categoryBreakdown(yearTx, 'expense', noAvg, { period: `en ${year}`, perMonth: elapsed, compare: false }));
 
   // 4) Tabla por mes (los mismos datos de los gráficos, en texto)
   const tr = (cells, tag = 'td') => el('tr', {}, cells.map((c, i) => el(tag, { class: i ? 'num' : '' }, c)));
