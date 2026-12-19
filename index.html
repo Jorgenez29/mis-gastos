@@ -352,18 +352,18 @@
                      autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false">
             </label>
             <label class="row" id="invAmountRow" hidden>
-              <span>Importe cada mes</span>
+              <span id="invAmountLabel">Importe cada mes</span>
               <input id="invAmount" type="text" inputmode="decimal" placeholder="0,00" autocomplete="off">
             </label>
             <label class="row" id="qtyRow">
               <span>Cantidad</span>
               <input id="invQty" type="text" inputmode="decimal" placeholder="Ej. 10 o 0,05" autocomplete="off">
             </label>
-            <label class="row">
+            <label class="row" id="priceRow">
               <span id="priceLabel">Precio por unidad</span>
               <input id="invPrice" type="text" inputmode="decimal" placeholder="0,00" autocomplete="off">
             </label>
-            <label class="row total-row"><span id="buyTotalLabel">Total invertido</span>
+            <label class="row total-row" id="buyTotalRow"><span id="buyTotalLabel">Total invertido</span>
               <input id="invTotal" type="text" inputmode="decimal" placeholder="0,00" autocomplete="off">
               <strong id="buyTotal" hidden>—</strong></label>
           </div>
@@ -374,7 +374,7 @@
           <div class="card list-group" id="lotList"></div>
           <div class="card list-group">
             <label class="row">
-              <span>Precio de venta por unidad</span>
+              <span id="sellPriceLabel">Precio de venta por unidad</span>
               <input id="sellPrice" type="text" inputmode="decimal" placeholder="0,00" autocomplete="off">
             </label>
           </div>

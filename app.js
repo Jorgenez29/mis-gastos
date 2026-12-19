@@ -6,7 +6,7 @@
  * Importes en céntimos (enteros) para evitar errores de redondeo.
  * ========================================================= */
 
-const APP_VERSION = '29'; // el mismo número que CACHE en sw.js
+const APP_VERSION = '30'; // el mismo número que CACHE en sw.js
 const STORAGE_KEY = 'gastos-app-v1';
 
 /* Perfiles: cada uno con sus propios datos. Jorge conserva la clave original (los datos ya existentes). */
@@ -354,12 +354,15 @@ function normalize(data) {
           qty: round8(o.qty),
           recurringId: o.recurringId ? String(o.recurringId) : undefined,
           pending: o.pending === true || undefined, // compra automática con precio por confirmar
+          // Aportación: solo se sabe el importe. Se guarda como 1 "aportación" cuyo precio es el importe
+          amountOnly: o.amountOnly === true || undefined,
         };
       }
       return {
         ...base,
         lots: o.lots.map((l) => ({ buyId: String(l.buyId), qty: round8(l.qty) })),
         incomeId: o.incomeId ? String(o.incomeId) : null,
+        amountOnly: o.amountOnly === true || undefined, // venta de aportaciones: price es el importe recibido
       };
     });
 
@@ -374,7 +377,7 @@ function normalize(data) {
         isMonth(r.start) &&
         (r.kind !== 'investment' ||
           (r.asset in ASSETS && typeof r.name === 'string' && r.name.trim() &&
-            Number.isInteger(r.price) && r.price > 0))
+            (r.amountOnly === true || (Number.isInteger(r.price) && r.price > 0))))
     )
     .map((r) => {
       const base = {
@@ -400,7 +403,8 @@ function normalize(data) {
         ...base,
         asset: r.asset,
         name: r.name.trim().slice(0, 40),
-        price: r.price,
+        price: Number.isInteger(r.price) ? r.price : 0,
+        amountOnly: r.amountOnly === true || undefined, // aportación mensual: solo el importe
         symbol: typeof r.symbol === 'string' ? r.symbol.trim().toUpperCase().slice(0, 20) : '',
         logo: typeof r.logo === 'string' && /^https:\/\//.test(r.logo) ? r.logo.slice(0, 300) : '',
       };
@@ -506,6 +510,16 @@ function sellDetails(op) {
       return { buy, qty: l.qty, cost, proceeds, pnl: proceeds - cost };
     })
     .filter(Boolean);
+  if (op.amountOnly) {
+    // Venta de aportaciones: el importe recibido se reparte según lo aportado en cada una
+    const cost = lines.reduce((a, l) => a + l.cost, 0);
+    let left = op.price;
+    lines.forEach((l, i) => {
+      l.proceeds = i === lines.length - 1 ? left : cost ? Math.round((op.price * l.cost) / cost) : 0;
+      left -= l.proceeds;
+      l.pnl = l.proceeds - l.cost;
+    });
+  }
   const sum = (k) => lines.reduce((a, l) => a + l[k], 0);
   return {
     lines,
@@ -522,9 +536,10 @@ function portfolio() {
   for (const l of openLots()) {
     const k = invKey(l.buy);
     if (!groups.has(k)) {
-      groups.set(k, { name: l.buy.name, asset: l.buy.asset, symbol: l.buy.symbol, logo: l.buy.logo, qty: 0, cost: 0 });
+      groups.set(k, { name: l.buy.name, asset: l.buy.asset, symbol: l.buy.symbol, logo: l.buy.logo, qty: 0, cost: 0, contribs: 0 });
     }
     const g = groups.get(k);
+    if (l.buy.amountOnly) { g.contribs++; g.cost += Math.round(l.remaining * l.buy.price); continue; } // sin unidades
     g.qty = round8(g.qty + l.remaining);
     g.cost += Math.round(l.remaining * l.buy.price);
   }
@@ -562,7 +577,12 @@ function ruleNextDate(r) {
 const rulePrice = (r) => r.price;
 
 function createOccurrence(r, date) {
-  if (r.kind === 'investment') {
+  if (r.kind === 'investment' && r.amountOnly) {
+    state.investments.push({
+      id: uid(), op: 'buy', asset: r.asset, name: r.name, symbol: r.symbol, logo: r.logo,
+      qty: 1, price: r.amount, amountOnly: true, date, note: r.note, createdAt: Date.now(), recurringId: r.id,
+    });
+  } else if (r.kind === 'investment') {
     const price = rulePrice(r);
     state.investments.push({
       id: uid(), op: 'buy', asset: r.asset, name: r.name, symbol: r.symbol, logo: r.logo,
@@ -1487,7 +1507,11 @@ function renderSummary() {
 
 function invRow(op) {
   let title, sub, right;
-  if (op.op === 'buy') {
+  if (op.op === 'buy' && op.amountOnly) {
+    title = `Aportación · ${op.name}`;
+    sub = (op.recurringId ? '🔁 ' : '') + dayLabel(op.date);
+    right = el('span', { class: 'tx-amount' }, fmt(buyCost(op)));
+  } else if (op.op === 'buy') {
     title = `Compra · ${op.name}`;
     sub = (op.pending ? '⏳ Confirma el precio · ' : op.recurringId ? '🔁 ' : '') +
       `${fmtQty(op.qty)} a ${fmt(op.price)} · ${dayLabel(op.date)}`;
@@ -1495,7 +1519,9 @@ function invRow(op) {
   } else {
     const d = sellDetails(op);
     title = `Venta · ${op.name}`;
-    sub = `${fmtQty(d.qty)} a ${fmt(op.price)} · ${dayLabel(op.date)}`;
+    sub = op.amountOnly
+      ? `${d.lines.length} ${d.lines.length === 1 ? 'aportación' : 'aportaciones'} · ${dayLabel(op.date)}`
+      : `${fmtQty(d.qty)} a ${fmt(op.price)} · ${dayLabel(op.date)}`;
     right = el('span', { class: 'tx-amount stacked' },
       el('span', {}, fmt(d.proceeds)),
       el('small', { class: d.pnl < 0 ? 'neg' : d.pnl > 0 ? 'pos' : '' }, fmtSigned(d.pnl)));
@@ -2094,7 +2120,9 @@ function renderOneYear() {
               assetIcon(g),
               el('span', { class: 'tx-main' },
                 el('div', { class: 'tx-title' }, g.name),
-                el('div', { class: 'tx-note' }, `${g.symbol ? g.symbol + ' · ' : ''}${fmtQty(g.qty)} · precio medio ${fmt(Math.round(g.cost / g.qty))}`)),
+                el('div', { class: 'tx-note' }, (g.symbol ? g.symbol + ' · ' : '') + (g.qty > 0
+                  ? `${fmtQty(g.qty)} · precio medio ${fmt(Math.round(g.cost / g.qty))}` + (g.contribs ? ` · y ${g.contribs} ${g.contribs === 1 ? 'aportación' : 'aportaciones'}` : '')
+                  : `${g.contribs} ${g.contribs === 1 ? 'aportación' : 'aportaciones'} (sin participaciones)`))),
               el('span', { class: 'tx-amount' }, fmt(g.cost)))))
       : null
   );
@@ -2129,7 +2157,7 @@ function ruleRow(r) {
     icon = assetIcon(r);
     title = r.name;
     const price = rulePrice(r);
-    sub = `${when} · ≈ ${fmtApproxQty(r.amount / price)} a ${fmt(price)}`;
+    sub = r.amountOnly ? `${when} · aportación mensual` : `${when} · ≈ ${fmtApproxQty(r.amount / price)} a ${fmt(price)}`;
   } else {
     const cat = catById(r.category);
     icon = el('span', { class: 'cat-icon', style: `background:${cat.color}26` }, cat.icon);
@@ -2516,6 +2544,13 @@ function renderInvForm() {
 
 /* ---------- Repetir cada mes ---------- */
 /** ¿Lo que se está rellenando es un fijo? (las ventas y lo ya guardado no pueden serlo) */
+/** Inversión en la que solo cuenta el importe: las aportaciones mensuales (y sus compras). */
+function isAmountOnlyForm() {
+  if (view.formType !== 'investment' || view.invOp !== 'buy') return false;
+  if (view.editingInvId) { const b = invById(view.editingInvId); return !!(b && b.amountOnly); }
+  return isRuleForm() && view.ruleAmountOnly !== false;
+}
+
 function isRuleForm() {
   if (view.editingRuleId) return true;
   if (!view.ruleMode || view.editingId || view.editingInvId || view.editingSharedId) return false;
@@ -2595,8 +2630,12 @@ function updateRepeatUI() {
 
   // Inversión periódica: importe fijo cada mes en lugar de cantidad
   const invRule = rule && view.formType === 'investment';
-  $('#invAmountRow').hidden = !invRule;
-  $('#qtyRow').hidden = invRule;
+  const onlyAmount = isAmountOnlyForm();
+  $('#invAmountRow').hidden = !invRule && !onlyAmount;
+  $('#invAmountLabel').textContent = invRule ? 'Importe cada mes' : 'Importe aportado';
+  $('#qtyRow').hidden = invRule || onlyAmount;
+  $('#priceRow').hidden = onlyAmount;
+  $('#buyTotalRow').hidden = onlyAmount;
   $('#priceLabel').textContent = invRule ? 'Precio aprox. por unidad' : 'Precio por unidad';
   $('#buyTotalLabel').textContent = invRule ? 'Unidades aprox. al mes' : 'Total invertido';
   if (view.formType === 'investment') $('#opSeg').hidden = !!view.editingInvId || rule;
@@ -2618,7 +2657,9 @@ function updateRepeatUI() {
     } else text += ` El primero será el ${shortDate(ruleDate({ day }, start))}.`;
   }
   if (view.formType === 'investment') {
-    text += ' Cada mes se apunta una compra por ese importe con el último precio que hayas confirmado; luego puedes poner el precio real y se recalcula la cantidad.';
+    text += onlyAmount
+      ? ' Cada mes se apunta una aportación por ese importe, sin precio ni cantidad.'
+      : ' Cada mes se apunta una compra por ese importe con el último precio que hayas confirmado; luego puedes poner el precio real y se recalcula la cantidad.';
   }
   hint.textContent = text;
 }
@@ -3022,8 +3063,8 @@ function renderLotList() {
         el('div', { class: 'row lot static' },
           assetIcon(l.buy, 'mini-icon'),
           el('span', { class: 'lot-main' },
-            el('div', { class: 'tx-title' }, `${fmtQty(l.qty)} ${l.buy.name}`),
-            el('div', { class: 'tx-note' }, `Comprado el ${shortDate(l.buy.date)} a ${fmt(l.buy.price)}`)),
+            el('div', { class: 'tx-title' }, l.buy.amountOnly ? `Aportación de ${fmt(l.cost)}` : `${fmtQty(l.qty)} ${l.buy.name}`),
+            el('div', { class: 'tx-note' }, l.buy.amountOnly ? `Del ${shortDate(l.buy.date)}` : `Comprado el ${shortDate(l.buy.date)} a ${fmt(l.buy.price)}`)),
           el('span', { class: 'tx-amount ' + (l.pnl < 0 ? 'neg' : l.pnl > 0 ? 'pos' : '') }, fmtSigned(l.pnl))))
     );
     return;
@@ -3045,14 +3086,25 @@ function renderLotList() {
   for (const l of lots) {
     const k = invKey(l.buy);
     if (k !== lastKey) {
-      const total = round8(lots.filter((x) => invKey(x.buy) === k).reduce((a, x) => a + x.remaining, 0));
+      const mine = lots.filter((x) => invKey(x.buy) === k);
+      const units = round8(mine.filter((x) => !x.buy.amountOnly).reduce((a, x) => a + x.remaining, 0));
+      const given = mine.filter((x) => x.buy.amountOnly).reduce((a, x) => a + Math.round(x.remaining * x.buy.price), 0);
       nodes.push(el('div', { class: 'row lot-group' },
         el('span', { class: 'lot-group-name' }, assetIcon(l.buy, 'mini-icon'), l.buy.name),
-        el('span', {}, `${fmtQty(total)} en cartera`)));
+        el('span', {}, [units ? `${fmtQty(units)} en cartera` : '', given ? `${fmt(given)} aportados` : ''].filter(Boolean).join(' · '))));
       lastKey = k;
     }
     const id = l.buy.id;
     const selected = view.sellSel.has(id);
+    if (l.buy.amountOnly) {
+      // Aportación: se vende entera (no hay unidades)
+      nodes.push(el('div', { class: 'row lot' + (selected ? ' selected' : ''), onclick: () => toggleLot(l) },
+        el('span', { class: 'check', 'aria-hidden': 'true' }, selected ? '✓' : ''),
+        el('span', { class: 'lot-main' },
+          el('div', { class: 'tx-title' }, `Aportación de ${fmt(Math.round(l.remaining * l.buy.price))}`),
+          el('div', { class: 'tx-note' }, `Del ${shortDate(l.buy.date)}`))));
+      continue;
+    }
     nodes.push(
       el('div', {
         class: 'row lot' + (selected ? ' selected' : ''),
@@ -3088,6 +3140,11 @@ function toggleLot(lot) {
       const other = invById(otherId);
       if (!other || invKey(other) !== key) view.sellSel.delete(otherId);
     }
+    // Tampoco se mezclan aportaciones (solo importe) con compras con unidades
+    for (const otherId of [...view.sellSel.keys()]) {
+      const other = invById(otherId);
+      if (!other || !!other.amountOnly !== !!lot.buy.amountOnly) view.sellSel.delete(otherId);
+    }
     view.sellSel.set(id, qtyToInput(lot.remaining));
   }
   $('#formError').hidden = true;
@@ -3095,8 +3152,20 @@ function toggleLot(lot) {
   updateSellPreview();
 }
 
+/** ¿Lo que se vende son aportaciones? Entonces se pone el importe recibido, no el precio por unidad. */
+function sellingContribs() {
+  if (view.editingInvId) { const op = invById(view.editingInvId); return !!(op && op.amountOnly); }
+  const first = invById([...view.sellSel.keys()][0]);
+  return !!(first && first.amountOnly);
+}
+
 function updateSellPreview() {
   const box = $('#sellPreview');
+  const contribs = sellingContribs();
+  $('#sellPriceLabel').textContent = contribs ? 'Importe recibido' : 'Precio de venta por unidad';
+  $('#sellHint').textContent = contribs
+    ? 'Marca las aportaciones que vendes y pon lo que has recibido en total.'
+    : 'Marca lo que vendes. Puedes vender solo una parte cambiando la cantidad.';
   if (view.editingInvId) {
     const op = invById(view.editingInvId);
     const d = sellDetails(op);
@@ -3105,6 +3174,14 @@ function updateSellPreview() {
     return;
   }
   const price = parseAmount($('#sellPrice').value);
+  if (contribs) {
+    let cost = 0;
+    for (const [id, str] of view.sellSel) { const b = invById(id); if (b) cost += Math.round(parseQty(str) * b.price); }
+    box.replaceChildren(...(price >= 0
+      ? previewRows(price, cost, price - cost)
+      : [el('div', { class: 'muted-text' }, 'Indica el importe recibido para ver el resultado.')]));
+    return;
+  }
   let cost = 0, proceeds = 0, ok = view.sellSel.size > 0;
   for (const [id, str] of view.sellSel) {
     const buy = invById(id);
@@ -3153,6 +3230,7 @@ function resetSheet() {
   view.editingRuleId = null;
   view.buyOrder = [];
   view.editingSharedId = null;
+  view.ruleAmountOnly = true; // las inversiones mensuales nuevas son aportaciones (solo importe)
   view.catsOpen = false;
   view.catPicked = false; // ¿ha elegido la categoría a mano?
   view.noteFromChip = '';
@@ -3229,17 +3307,22 @@ function openInvSheet(op) {
     $('#invQty').value = qtyToInput(op.qty);
     $('#invPrice').value = centsToInput(op.price);
     $('#invTotal').value = centsToInput(buyCost(op));
+    $('#invAmount').value = centsToInput(buyCost(op));
+    if (op.amountOnly) $('#sheetTitle').textContent = 'Aportación';
     view.buyOrder = ['qty', 'price'];
     const sold = isBuySold(op.id);
     view.readOnly = sold;
     del.hidden = sold;
-    del.textContent = 'Eliminar compra';
+    del.textContent = op.amountOnly ? 'Eliminar aportación' : 'Eliminar compra';
     if (sold) {
       info.textContent = 'Esta compra tiene ventas registradas. Para modificarla o borrarla, elimina antes esas ventas.';
       info.hidden = false;
     } else if (op.pending) {
       view.buyOrder = ['total', 'price']; // se mantiene el importe y se recalcula la cantidad
       info.textContent = `Compra automática de tu inversión periódica (${fmt(buyCost(op))}). Pon el precio real al que se compró: la cantidad se recalcula sola para mantener el importe. Al guardar queda confirmada.`;
+      info.hidden = false;
+    } else if (op.amountOnly) {
+      info.textContent = 'Aportación de tu inversión mensual: solo se guarda el importe, sin precio ni cantidad.';
       info.hidden = false;
     } else if (op.recurringId) {
       info.textContent = 'Compra apuntada automáticamente por una inversión periódica.';
@@ -3283,7 +3366,8 @@ function openRuleSheet(rule = null) {
       $('#invSymbol').value = rule.asset === 'crypto' ? '' : rule.symbol;
       view.invPick = rule.symbol || rule.logo ? { symbol: rule.symbol, name: rule.name, logo: rule.logo } : null;
       $('#invAmount').value = centsToInput(rule.amount);
-      $('#invPrice').value = centsToInput(rulePrice(rule));
+      $('#invPrice').value = rulePrice(rule) ? centsToInput(rulePrice(rule)) : '';
+      view.ruleAmountOnly = !!rule.amountOnly; // las de antes, con precio, siguen igual
     } else {
       view.formCat = rule.category;
       $('#amountInput').value = centsToInput(rule.amount);
@@ -3385,6 +3469,17 @@ async function saveForm() {
 
 function saveBuy(date, note) {
   const name = $('#invName').value.trim().slice(0, 40);
+  if (isAmountOnlyForm()) {
+    // Editar una aportación: solo importe, fecha y nota
+    const amount = parseAmount($('#invAmount').value);
+    if (!name) return showFormError('Escribe el nombre (por ejemplo Apple o Bitcoin).'), false;
+    if (!(amount > 0)) return showFormError('Introduce el importe aportado.'), false;
+    const b = invById(view.editingInvId);
+    const pick = currentPick();
+    if (b) Object.assign(b, { asset: view.invAsset, name, qty: 1, price: amount, date, note,
+      symbol: (pick.symbol || '').toUpperCase().slice(0, 20), logo: pick.logo || '' });
+    return true;
+  }
   const qty = parseQty($('#invQty').value);
   const price = parseAmount($('#invPrice').value);
   if (!name) return showFormError('Escribe el nombre (por ejemplo Apple o Bitcoin).'), false;
@@ -3414,7 +3509,8 @@ function saveBuy(date, note) {
 function saveSell(date, note) {
   if (!view.sellSel.size) return showFormError('Selecciona al menos una compra para vender.'), false;
   const price = parseAmount($('#sellPrice').value);
-  if (!(price >= 0)) return showFormError('Introduce el precio de venta por unidad.'), false;
+  const contribs = sellingContribs();
+  if (!(price >= 0)) return showFormError(contribs ? 'Introduce el importe que has recibido.' : 'Introduce el precio de venta por unidad.'), false;
   const available = new Map(openLots(date).map((l) => [l.buy.id, l]));
   const lots = [];
   for (const [id, str] of view.sellSel) {
@@ -3430,7 +3526,7 @@ function saveSell(date, note) {
   const first = invById(lots[0].buyId);
   const op = {
     id: uid(), op: 'sell', asset: first.asset, name: first.name, symbol: first.symbol, logo: first.logo,
-    date, price, lots, note, incomeId: null, createdAt: Date.now(),
+    date, price, lots, note, incomeId: null, createdAt: Date.now(), amountOnly: contribs || undefined,
   };
   const d = sellDetails(op);
   if (d.pnl !== 0) {
@@ -3440,7 +3536,7 @@ function saveSell(date, note) {
       amount: d.pnl, // negativo si hay pérdida
       category: 'inversiones',
       date,
-      note: `Venta de ${fmtQty(d.qty)} ${op.name}`,
+      note: contribs ? `Venta de ${op.name}` : `Venta de ${fmtQty(d.qty)} ${op.name}`,
       createdAt: Date.now(),
       investmentId: op.id,
     };
@@ -3460,13 +3556,14 @@ function saveRule(note) {
   if (view.formType === 'investment') {
     const name = $('#invName').value.trim().slice(0, 40);
     const amount = parseAmount($('#invAmount').value);
-    const price = parseAmount($('#invPrice').value);
+    const onlyAmount = isAmountOnlyForm();
+    const price = onlyAmount ? 0 : parseAmount($('#invPrice').value);
     if (!name) return showFormError('Escribe el nombre (por ejemplo Apple o Bitcoin).'), false;
     if (!(amount > 0)) return showFormError('Introduce el importe que inviertes cada mes.'), false;
-    if (!(price > 0)) return showFormError('Introduce un precio aproximado por unidad para calcular la cantidad.'), false;
+    if (!onlyAmount && !(price > 0)) return showFormError('Introduce un precio aproximado por unidad para calcular la cantidad.'), false;
     const pick = currentPick();
     data = {
-      kind: 'investment', asset: view.invAsset, name, amount, price,
+      kind: 'investment', asset: view.invAsset, name, amount, price, amountOnly: onlyAmount || undefined,
       symbol: (pick.symbol || '').toUpperCase().slice(0, 20),
       logo: pick.logo || '',
     };
@@ -3527,7 +3624,7 @@ async function deleteCurrent() {
     if (op.op === 'buy' && isBuySold(op.id)) return; // protegido: tiene ventas
     const ask = op.op === 'sell'
       ? appConfirm('También se borrará su beneficio o pérdida de Ingresos.', { title: '¿Eliminar esta venta?', ok: 'Eliminar', danger: true })
-      : appConfirm('', { title: '¿Eliminar esta compra?', ok: 'Eliminar', danger: true });
+      : appConfirm('', { title: op.amountOnly ? '¿Eliminar esta aportación?' : '¿Eliminar esta compra?', ok: 'Eliminar', danger: true });
     if (!await ask) return;
     state.investments = state.investments.filter((o) => o.id !== op.id);
     state.transactions = state.transactions.filter((t) => t.investmentId !== op.id);
@@ -3598,11 +3695,11 @@ function exportCsv() {
       const d = o.op === 'sell' ? sellDetails(o) : null;
       lines.push([
         o.date,
-        o.op === 'buy' ? 'Compra' : 'Venta',
+        o.op === 'buy' ? (o.amountOnly ? 'Aportación' : 'Compra') : 'Venta',
         ASSETS[o.asset].name,
         q(o.name),
-        String(o.op === 'buy' ? o.qty : d.qty).replace('.', ','),
-        num(o.price),
+        o.amountOnly ? '' : String(o.op === 'buy' ? o.qty : d.qty).replace('.', ','),
+        o.amountOnly ? '' : num(o.price),
         num(o.op === 'buy' ? buyCost(o) : d.proceeds),
         d ? num(d.pnl) : '',
       ].join(';'));

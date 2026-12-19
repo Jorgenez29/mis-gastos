@@ -35,7 +35,9 @@ App web instalable para registrar gastos e ingresos. Funciona sin conexión y gu
 - Una PWA no puede ejecutarse en segundo plano: los fijos se apuntan al abrir la app (o al volver a ella)
   a partir del día elegido, incluidos los meses en que no se abrió. Cada fijo recuerda el último mes apuntado
   (`lastMonth`), así que nunca se duplican y lo que borres no se vuelve a crear.
-- Inversiones periódicas: importe fijo al mes. La compra se apunta con el último precio confirmado y queda
+- Inversiones mensuales nuevas: **aportación** de un importe fijo, sin precio ni cantidad (cada mes se apunta
+  sola y no hay nada que confirmar). Al vender esas aportaciones se pone el importe recibido.
+- Inversiones periódicas creadas antes, con precio: importe fijo al mes. La compra se apunta con el último precio confirmado y queda
   marcada ⏳; al poner el precio real se recalcula la cantidad y ese precio se usa para el mes siguiente.
 - Pausar un fijo no crea los meses pausados. Borrarlo no borra lo ya apuntado.
 
