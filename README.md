@@ -26,7 +26,7 @@ App web instalable para registrar gastos e ingresos. Funciona sin conexión y gu
 - Si estos servicios fallan o no hay internet, la app sigue funcionando: se usan las listas incluidas,
   se muestra el emoji del tipo en lugar del logo y todo se puede introducir a mano.
 - A esos servicios solo se envía lo que escribes en el buscador de criptos y el ticker para el logo; nunca tus importes.
-- Modo oscuro automático
+- Apariencia en Ajustes: Automático (la del iPhone, por defecto), Claro u Oscuro
 
 ## Fijos (movimientos que se repiten cada mes)
 - Se crean con **Repetir** al añadir un gasto o ingreso, o activando **Repetir cada mes** en una compra.

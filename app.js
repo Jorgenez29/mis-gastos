@@ -6,7 +6,7 @@
  * Importes en céntimos (enteros) para evitar errores de redondeo.
  * ========================================================= */
 
-const APP_VERSION = '31'; // el mismo número que CACHE en sw.js
+const APP_VERSION = '32'; // el mismo número que CACHE en sw.js
 const STORAGE_KEY = 'gastos-app-v1';
 
 /* Perfiles: cada uno con sus propios datos. Jorge conserva la clave original (los datos ya existentes). */
@@ -1999,6 +1999,7 @@ function renderGlobal() {
     )
   );
 
+  renderGlobalInvest();
   if (!years.length) {
     const empty = () => el('div', { class: 'empty', style: 'padding:16px' }, 'Aún no hay gastos ni ingresos.');
     for (const id of ['#globalChart', '#globalTable', '#globalCats']) $(id).replaceChildren(empty());
@@ -2169,20 +2170,56 @@ function renderOneYear() {
         'ya incluido en Ingresos'),
       kpi('Cartera actual', fmt(pfCost), '', 'a precio de compra')
     ),
-    pf.length
-      ? el('div', { class: 'portfolio' },
-          el('div', { class: 'portfolio-title' }, 'Lo que tienes ahora'),
-          pf.map((g) =>
-            el('div', { class: 'top-row' },
-              assetIcon(g),
-              el('span', { class: 'tx-main' },
-                el('div', { class: 'tx-title' }, g.name),
-                el('div', { class: 'tx-note' }, (g.symbol ? g.symbol + ' · ' : '') + (g.qty > 0
-                  ? `${fmtQty(g.qty)} · precio medio ${fmt(Math.round(g.cost / g.qty))}` + (g.contribs ? ` · y ${g.contribs} ${g.contribs === 1 ? 'aportación' : 'aportaciones'}` : '')
-                  : `${g.contribs} ${g.contribs === 1 ? 'aportación' : 'aportaciones'} (sin participaciones)`))),
-              el('span', { class: 'tx-amount' }, fmt(g.cost)))))
-      : null
+    portfolioList(pf)
   );
+}
+
+/** "Lo que tienes ahora": cada inversión abierta, a precio de compra. */
+function portfolioList(pf) {
+  if (!pf.length) return null;
+  return el('div', { class: 'portfolio' },
+    el('div', { class: 'portfolio-title' }, 'Lo que tienes ahora'),
+    pf.map((g) =>
+      el('div', { class: 'top-row' },
+        assetIcon(g),
+        el('span', { class: 'tx-main' },
+          el('div', { class: 'tx-title' }, g.name),
+          el('div', { class: 'tx-note' }, (g.symbol ? g.symbol + ' · ' : '') + (g.qty > 0
+            ? `${fmtQty(g.qty)} · precio medio ${fmt(Math.round(g.cost / g.qty))}` + (g.contribs ? ` · y ${g.contribs} ${g.contribs === 1 ? 'aportación' : 'aportaciones'}` : '')
+            : `${g.contribs} ${g.contribs === 1 ? 'aportación' : 'aportaciones'} (sin participaciones)`))),
+        el('span', { class: 'tx-amount' }, fmt(g.cost)))));
+}
+
+/** Global: todas las inversiones desde el principio, por año y lo que queda en cartera. */
+function renderGlobalInvest() {
+  const box = $('#globalInvest');
+  if (!state.investments.length) {
+    box.replaceChildren(el('div', { class: 'empty', style: 'padding:16px' }, 'Aún no hay inversiones.'));
+    return;
+  }
+  const all = invMonthTotals(state.investments);
+  const nBuys = buys().length;
+  const pf = portfolio();
+  const pfCost = pf.reduce((a, g) => a + g.cost, 0);
+  const years = [...new Set(state.investments.map((o) => o.date.slice(0, 4)))].sort().reverse();
+  const thisYear = todayStr().slice(0, 4);
+  const cells = (t) => [
+    el('td', { class: 'num' }, fmt(t.bought)),
+    el('td', { class: 'num' }, fmt(t.sold)),
+    el('td', { class: 'num' + (t.pnl < 0 ? ' neg' : t.pnl > 0 ? ' pos' : '') }, t.nSells ? fmtSigned(t.pnl) : '—'),
+  ];
+  box.replaceChildren(
+    el('div', { class: 'kpis' },
+      kpi('Invertido en total', fmt(all.bought), '', `${nBuys} ${nBuys === 1 ? 'compra o aportación' : 'compras o aportaciones'}`),
+      kpi('Vendido en total', fmt(all.sold), '', `${all.nSells} ${all.nSells === 1 ? 'venta' : 'ventas'}`),
+      kpi('Beneficio / pérdida', all.nSells ? fmtSigned(all.pnl) : '—', all.pnl < 0 ? 'neg' : all.pnl > 0 ? 'pos' : '', 'ya incluido en Ingresos'),
+      kpi('Cartera actual', fmt(pfCost), '', 'a precio de compra')),
+    el('table', { class: 'data-table invest-table' },
+      el('thead', {}, el('tr', {}, ['Año', 'Invertido', 'Vendido', 'Resultado'].map((c, i) => el('th', { class: i ? 'num' : '' }, c)))),
+      el('tbody', {}, years.map((y) => el('tr', { class: y === thisYear ? 'current' : '' },
+        el('td', {}, y), cells(invMonthTotals(state.investments.filter((o) => o.date.startsWith(y))))))),
+      years.length > 1 ? el('tfoot', {}, el('tr', {}, el('td', {}, 'Total'), cells(all))) : null),
+    portfolioList(pf));
 }
 
 function renderSettings() {
@@ -4068,6 +4105,26 @@ async function updateNow() {
   btn.textContent = 'Buscar actualizaciones';
 }
 
+/* ---------- Apariencia: automática (la del sistema), clara u oscura ---------- */
+const THEME_KEY = 'gastos-tema'; // de este dispositivo, no del perfil: se ve igual en la pantalla del PIN
+
+function applyTheme(t) {
+  const root = document.documentElement;
+  if (t === 'light' || t === 'dark') root.dataset.theme = t;
+  else delete root.dataset.theme;
+  // Color de la barra de estado: el del modo elegido (o el del sistema en automático)
+  for (const m of $$('meta[data-tc]')) {
+    m.media = t ? (m.dataset.tc === t ? 'all' : 'not all') : `(prefers-color-scheme: ${m.dataset.tc})`;
+  }
+  $$('#themeSeg button').forEach((b) => b.classList.toggle('active', b.dataset.themeOpt === (t || '')));
+}
+
+function setTheme(t) {
+  if (t) localStorage.setItem(THEME_KEY, t);
+  else localStorage.removeItem(THEME_KEY);
+  applyTheme(t);
+}
+
 /* ---------- Eventos ---------- */
 function bindEvents() {
   $('#prevYear').addEventListener('click', () => { view.month = shiftMonth(view.month, -12); render(); });
@@ -4257,6 +4314,8 @@ function bindEvents() {
     if (isQuick() && !$('#backdrop').hidden) renderFrequent();
   }, 250));
   $('#appVersion').textContent = APP_VERSION;
+  applyTheme(localStorage.getItem(THEME_KEY) || '');
+  $$('#themeSeg button').forEach((b) => b.addEventListener('click', () => setTheme(b.dataset.themeOpt)));
   $('#updateBtn').addEventListener('click', updateNow);
   $('#deleteAll').addEventListener('click', async () => {
     if (!await appConfirm(`Se borrarán todos los movimientos, inversiones, fijos y ajustes del perfil ${profile.name}. No se puede deshacer.`,

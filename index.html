@@ -10,14 +10,21 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Gastos">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
-  <meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)" data-tc="light">
+  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)" data-tc="dark">
   <meta name="format-detection" content="telephone=no">
 
   <link rel="apple-touch-icon" href="icons/icon-180.png">
   <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="stylesheet" href="styles.css">
+  <script>
+    // Apariencia elegida en Ajustes, antes de pintar nada (sin elegir: la del sistema)
+    (function () {
+      var t = localStorage.getItem('gastos-tema');
+      if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
+    })();
+  </script>
 </head>
 <body>
   <header class="topbar has-months" id="topbar">
@@ -90,6 +97,9 @@
 
         <h2 class="section-title">Gastos por categoría en total</h2>
         <div class="card" id="globalCats"></div>
+
+        <h2 class="section-title">Inversiones</h2>
+        <div class="card" id="globalInvest"></div>
       </div>
 
       <div id="yearView">
@@ -188,6 +198,14 @@
       </div>
       <p class="footnote">Los datos se guardan solo en este dispositivo. Haz copias de seguridad de vez en cuando (por ejemplo, guárdalas en iCloud Drive desde el menú Compartir).</p>
       <p class="footnote" id="statsFootnote"></p>
+
+      <h2 class="section-title">Apariencia</h2>
+      <div class="segmented" id="themeSeg">
+        <button type="button" data-theme-opt="">Automático</button>
+        <button type="button" data-theme-opt="light">Claro</button>
+        <button type="button" data-theme-opt="dark">Oscuro</button>
+      </div>
+      <p class="footnote" id="themeNote">Automático sigue el modo claro u oscuro del iPhone.</p>
 
       <h2 class="section-title">Aplicación</h2>
       <div class="card list-group">
