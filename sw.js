@@ -1,7 +1,7 @@
 // Service worker: permite usar la app sin conexión.
 // IMPORTANTE: cambia el número de versión cada vez que publiques cambios,
 // para que el iPhone descargue la nueva versión (y el mismo en APP_VERSION, en app.js).
-const CACHE = 'gastos-v28';
+const CACHE = 'gastos-v29';
 const LOGO_CACHE = 'gastos-logos'; // se conserva entre versiones
 const LIB_CACHE = 'gastos-firebase'; // librería de Firebase (cada versión tiene su propia URL)
 const LOGO_HOSTS = ['financialmodelingprep.com', 'coin-images.coingecko.com', 'assets.coingecko.com'];

@@ -6,7 +6,7 @@
  * Importes en céntimos (enteros) para evitar errores de redondeo.
  * ========================================================= */
 
-const APP_VERSION = '28'; // el mismo número que CACHE en sw.js
+const APP_VERSION = '29'; // el mismo número que CACHE en sw.js
 const STORAGE_KEY = 'gastos-app-v1';
 
 /* Perfiles: cada uno con sus propios datos. Jorge conserva la clave original (los datos ya existentes). */
@@ -2895,8 +2895,8 @@ function drawSuggest(items, { kind, q, loading = false, offline = false }) {
     el('button', {
       type: 'button',
       class: 'sug-row',
-      // pointerdown: se elige antes de que el campo pierda el foco
-      onpointerdown: (e) => { e.preventDefault(); pickItem(it); },
+      // Se elige al tocar y soltar (click); deslizar el dedo solo mueve la lista
+      onclick: () => pickItem(it),
     },
       assetIcon({ asset: it.kind, logo: it.logo }, 'mini-icon'),
       el('span', { class: 'sug-main' },
@@ -2917,8 +2917,22 @@ function drawSuggest(items, { kind, q, loading = false, offline = false }) {
   }
   box.replaceChildren(...rows, ...notes.map((n) => el('div', { class: 'sug-note' }, n)));
   box.hidden = !rows.length && !notes.length;
+  fitSuggest();
   if (!q.trim() && rows.length) box.prepend(el('div', { class: 'sug-note head' },
     kind === 'crypto' ? (topCoins ? 'Las más grandes por capitalización' : 'Criptomonedas populares') : 'Escribe para filtrar'));
+}
+
+/** La lista cabe entre el buscador y el teclado, y el buscador sube arriba del panel para dejarle sitio. */
+function fitSuggest() {
+  const box = $('#invSuggest');
+  if (box.hidden) return;
+  const sheet = box.closest('.sheet');
+  const header = sheet.querySelector('.sheet-header').getBoundingClientRect().bottom;
+  const field = $('#invName').closest('.card').getBoundingClientRect();
+  if (document.activeElement === $('#invName') && field.top - header > 12) sheet.scrollTop += field.top - header - 8;
+  const vv = window.visualViewport;
+  const bottom = Math.min(sheet.getBoundingClientRect().bottom, vv ? vv.offsetTop + vv.height : innerHeight);
+  box.style.maxHeight = Math.max(150, Math.min(320, bottom - box.getBoundingClientRect().top - 10)) + 'px';
 }
 
 function closeSuggest() {
@@ -4003,7 +4017,20 @@ function bindEvents() {
     openSuggest();
     updatePickUI();
   });
-  nameInput.addEventListener('blur', () => setTimeout(closeSuggest, 150));
+  // Al tocar la lista el campo puede perder el foco (iOS): no se cierra mientras se use la lista,
+  // sino al tocar fuera de ella
+  const sug = $('#invSuggest');
+  let sugTouched = false; // se está usando la lista con el dedo
+  sug.addEventListener('mousedown', (e) => e.preventDefault()); // ratón: el campo no pierde el foco
+  nameInput.addEventListener('blur', () => setTimeout(() => {
+    if (document.activeElement !== nameInput && !sug.matches(':hover') && !sug.contains(document.activeElement) && !sugTouched) closeSuggest();
+  }, 150));
+  sug.addEventListener('touchstart', () => { sugTouched = true; }, { passive: true });
+  document.addEventListener('pointerdown', (e) => {
+    if (sug.hidden || e.target.closest('#invSuggest') || e.target === nameInput) return;
+    sugTouched = false;
+    if (document.activeElement !== nameInput) closeSuggest();
+  });
   nameInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { e.preventDefault(); nameInput.blur(); }
   });
@@ -4118,6 +4145,7 @@ function revealFocused() {
   const top = (header ? header.getBoundingClientRect().bottom : box.top) + 8;
   const bottom = Math.min(box.bottom, vv ? vv.offsetTop + vv.height : innerHeight) - 12;
   const own = a.getBoundingClientRect();
+  if (a.id === 'invName') return fitSuggest(); // el buscador sube arriba para que se vea la lista
   // Las sugerencias de la nota van justo debajo: también tienen que quedar por encima del teclado
   const extra = a.id === 'noteInput' && !$('#noteSug').hidden ? $('#noteSug').getBoundingClientRect() : own;
   const r = { top: own.top, bottom: Math.max(own.bottom, extra.bottom) };

@@ -634,7 +634,7 @@ main {
 .list-group .row.search-row input { text-align: left; color: var(--text); }
 #invLogo { display: flex; }
 
-.suggest { padding: 0; margin-top: -8px; max-height: 320px; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.suggest { padding: 0; margin-top: -8px; max-height: 320px; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; touch-action: pan-y; }
 .sug-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 14px; text-align: left; position: relative; }
 .sug-row:active { background: var(--fill); }
 .sug-row + .sug-row::before { content: ""; position: absolute; top: 0; left: 48px; right: 0; border-top: 0.5px solid var(--separator); }
