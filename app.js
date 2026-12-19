@@ -6,7 +6,7 @@
  * Importes en céntimos (enteros) para evitar errores de redondeo.
  * ========================================================= */
 
-const APP_VERSION = '30'; // el mismo número que CACHE en sw.js
+const APP_VERSION = '31'; // el mismo número que CACHE en sw.js
 const STORAGE_KEY = 'gastos-app-v1';
 
 /* Perfiles: cada uno con sus propios datos. Jorge conserva la clave original (los datos ya existentes). */
@@ -1539,15 +1539,71 @@ function renderInvMonth() {
     .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt);
   const box = $('#invMonth');
   if (!ops.length) { box.replaceChildren(); return; }
-  const bought = ops.filter((o) => o.op === 'buy').reduce((a, o) => a + buyCost(o), 0);
-  const sold = ops.filter((o) => o.op === 'sell').reduce((a, o) => a + sellDetails(o).proceeds, 0);
+  const { bought, sold } = invMonthTotals(ops);
+  // Plegado: una sola línea con el resumen; al tocarla se ven las operaciones
+  const open = !!view.invOpen;
+  box.replaceChildren(el('div', { class: 'inv-fold' + (open ? ' open' : '') },
+    el('button', {
+      type: 'button', class: 'inv-fold-head', 'aria-expanded': String(open),
+      onclick: () => { view.invOpen = !open; renderInvMonth(); },
+    },
+      el('span', { class: 'inv-fold-icon', 'aria-hidden': 'true' }, '📈'),
+      el('span', { class: 'inv-fold-main' },
+        el('strong', {}, `Inversiones del mes · ${ops.length}`),
+        el('small', {}, [bought ? `Invertido ${fmt(bought)}` : '', sold ? `Vendido ${fmt(sold)}` : ''].filter(Boolean).join(' · '))),
+      el('span', { class: 'inv-fold-chev', 'aria-hidden': 'true' }, '›')),
+    open ? el('div', { class: 'inv-fold-body' },
+      ops.map(invRow),
+      el('p', { class: 'inv-note' }, 'No cuentan como gasto; el beneficio o la pérdida de cada venta se apunta en Ingresos.')) : null));
+}
+
+/** Lo invertido, vendido y ganado (o perdido) en unas operaciones. */
+function invMonthTotals(ops) {
+  const sellsD = ops.filter((o) => o.op === 'sell').map(sellDetails);
+  return {
+    bought: ops.filter((o) => o.op === 'buy').reduce((a, o) => a + buyCost(o), 0),
+    sold: sellsD.reduce((a, d) => a + d.proceeds, 0),
+    pnl: sellsD.reduce((a, d) => a + d.pnl, 0),
+    nSells: sellsD.length,
+  };
+}
+
+/** Pestaña Mes: resumen de las inversiones del mes y cómo va cada activo. */
+function renderStatsInvest(ym) {
+  const ops = state.investments.filter((o) => o.date.startsWith(ym));
+  const box = $('#statsInvest');
+  if (!ops.length) {
+    box.replaceChildren(el('div', { class: 'empty', style: 'padding:16px' }, 'Sin inversiones este mes.'));
+    return;
+  }
+  const { bought, sold, pnl, nSells } = invMonthTotals(ops);
+  const nBuys = ops.length - nSells;
+  const groups = new Map();
+  for (const o of ops) {
+    const k = invKey(o);
+    if (!groups.has(k)) groups.set(k, { o, bought: 0, sold: 0, pnl: 0, n: 0 });
+    const g = groups.get(k);
+    g.n++;
+    if (o.op === 'buy') g.bought += buyCost(o);
+    else { const d = sellDetails(o); g.sold += d.proceeds; g.pnl += d.pnl; }
+  }
+  const rows = [...groups.values()].sort((a, b) => b.bought + b.sold - (a.bought + a.sold));
   box.replaceChildren(
-    el('div', { class: 'day-header' }, el('span', {}, 'Inversiones del mes')),
-    el('div', { class: 'day-group' }, ops.map(invRow)),
-    el('p', { class: 'inv-note' },
-      [bought ? `Invertido ${fmt(bought)}` : '', sold ? `Vendido ${fmt(sold)}` : ''].filter(Boolean).join(' · ') +
-      '. Las compras no cuentan como gasto; el beneficio o la pérdida de cada venta se apunta en Ingresos.')
-  );
+    el('div', { class: 'kpis' },
+      kpi('Invertido', fmt(bought), '', `${nBuys} ${nBuys === 1 ? 'compra o aportación' : 'compras o aportaciones'}`),
+      kpi('Vendido', fmt(sold), '', `${nSells} ${nSells === 1 ? 'venta' : 'ventas'}`),
+      kpi('Beneficio / pérdida', nSells ? fmtSigned(pnl) : '—', pnl < 0 ? 'neg' : pnl > 0 ? 'pos' : '', 'ya incluido en Ingresos'),
+      kpi('Invertido en el año', fmt(state.investments.filter((o) => o.op === 'buy' && o.date.startsWith(ym.slice(0, 4)) && o.date.slice(0, 7) <= ym)
+        .reduce((a, o) => a + buyCost(o), 0)), '', `de enero a ${monthName(ym).toLowerCase()}`)),
+    el('div', { class: 'portfolio' },
+      el('div', { class: 'portfolio-title' }, 'Por inversión'),
+      rows.map((g) => el('div', { class: 'top-row' },
+        assetIcon(g.o),
+        el('span', { class: 'tx-main' },
+          el('div', { class: 'tx-title' }, g.o.name),
+          el('div', { class: 'tx-note' }, [g.bought ? `invertido ${fmt(g.bought)}` : '', g.sold ? `vendido ${fmt(g.sold)}` : '']
+            .filter(Boolean).join(' · ') + ` · ${g.n} ${g.n === 1 ? 'operación' : 'operaciones'}`)),
+        el('span', { class: 'tx-amount' + (g.sold ? (g.pnl < 0 ? ' neg' : ' pos') : '') }, g.sold ? fmtSigned(g.pnl) : fmt(g.bought))))));
 }
 
 function renderList() {
@@ -1739,6 +1795,7 @@ function renderStats() {
   );
 
   $('#catBreakdown').replaceChildren(...categoryBreakdown(list, 'expense', avgs));
+  renderStatsInvest(ym);
   $('#incomeBreakdown').replaceChildren(...categoryBreakdown(list, 'income', avgs));
 
   // Top 5 gastos

@@ -1429,3 +1429,16 @@ body.locked { overflow: hidden; }
 
 /* Nota que explica con qué se calcula la media */
 .section-note { font-size: 13px; line-height: 1.4; color: var(--muted); margin: -4px 4px 10px; }
+
+/* Inversiones del mes en Movimientos: plegadas en una línea */
+.inv-fold { background: var(--card); border-radius: var(--radius); margin-top: 14px; overflow: hidden; }
+.inv-fold-head { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 14px; text-align: left; }
+.inv-fold-head:active { background: var(--fill); }
+.inv-fold-icon { font-size: 18px; }
+.inv-fold-main { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.inv-fold-main strong { font-size: 14px; }
+.inv-fold-main small { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.inv-fold-chev { font-size: 20px; color: var(--muted); transition: transform .2s; }
+.inv-fold.open .inv-fold-chev { transform: rotate(90deg); }
+.inv-fold-body { border-top: 0.5px solid var(--separator); padding-bottom: 8px; }
+.inv-fold-body .inv-note { margin: 6px 14px 0; }
