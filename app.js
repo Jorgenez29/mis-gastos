@@ -6,7 +6,7 @@
  * Importes en céntimos (enteros) para evitar errores de redondeo.
  * ========================================================= */
 
-const APP_VERSION = '37'; // el mismo número que CACHE en sw.js
+const APP_VERSION = '38'; // el mismo número que CACHE en sw.js
 const STORAGE_KEY = 'gastos-app-v1';
 
 /* Perfiles: cada uno con sus propios datos. Jorge conserva la clave original (los datos ya existentes). */
@@ -4421,6 +4421,40 @@ async function checkUpdate() {
   return reg;
 }
 
+/** La promesa, pero con un tiempo máximo de espera. */
+function inTime(promise, ms) {
+  let timer;
+  return Promise.race([promise, new Promise((_, fail) => { timer = setTimeout(() => fail(new Error('sin respuesta')), ms); })])
+    .finally(() => clearTimeout(timer));
+}
+
+/**
+ * Actualiza sin depender del sistema: mira la versión publicada y, si es otra, guarda sus archivos.
+ * Se descargan todos antes de guardar ninguno, para no mezclar versiones. Devuelve si hay algo nuevo.
+ */
+async function updateByHand(onDownload) {
+  const get = async (path) => {
+    const res = await inTime(fetch(`${path}?fresh=${Date.now()}`, { cache: 'no-store' }), 15000);
+    if (!res.ok) throw new Error(`${path}: ${res.status}`);
+    return res;
+  };
+  const sw = await (await get('./sw.js')).text();
+  const version = (sw.match(/'gastos-v(\d+)'/) || [])[1];
+  if (!version) throw new Error('versión publicada desconocida');
+  if (Number(version) <= Number(APP_VERSION)) return false;
+  onDownload();
+  const paths = [...new Set(sw.match(/'\.\/[^']*'/g).map((s) => s.slice(1, -1)))];
+  const files = await Promise.all(paths.map(async (p) => {
+    const res = await get(p);
+    return [p, new Response(await inTime(res.blob(), 20000), { headers: { 'Content-Type': res.headers.get('Content-Type') || '' } })];
+  }));
+  for (const name of (await caches.keys()).filter((k) => /^gastos-v\d+$/.test(k))) {
+    const cache = await caches.open(name);
+    await Promise.all(files.map(([p, res]) => cache.put(p, res.clone())));
+  }
+  return true;
+}
+
 /** Botón de Ajustes: busca una versión nueva y la aplica. */
 async function updateNow() {
   if (!('serviceWorker' in navigator)) return;
@@ -4429,20 +4463,26 @@ async function updateNow() {
   btn.disabled = true;
   text.textContent = 'Buscando…';
   try {
-    const reg = await checkUpdate();
-    const next = reg && (reg.installing || reg.waiting);
-    if (next) {
-      text.textContent = 'Descargando…';
-      await new Promise((ok, fail) => {
-        const look = () => {
-          if (next.state === 'activated') ok();
-          if (next.state === 'redundant') fail(new Error('instalación fallida'));
-        };
-        next.addEventListener('statechange', look);
-        look();
-      });
-      updateReady = true;
+    try {
+      const reg = await inTime(checkUpdate(), 8000);
+      const next = reg && (reg.installing || reg.waiting);
+      if (next) {
+        text.textContent = 'Descargando…';
+        await inTime(new Promise((ok, fail) => {
+          const look = () => {
+            if (next.state === 'activated') ok();
+            if (next.state === 'redundant') fail(new Error('instalación fallida'));
+          };
+          next.addEventListener('statechange', look);
+          look();
+        }), 20000);
+        updateReady = true;
+      }
+    } catch (e) {
+      console.warn('El sistema no responde; se descarga directamente', e);
     }
+    // El iPhone a veces no contesta, o dice que no hay nada nuevo: se comprueba con la versión publicada
+    if (!updateReady) updateReady = await updateByHand(() => { text.textContent = 'Descargando…'; });
     if (updateReady) { location.reload(); return; }
     appAlert(`Tienes la última versión (${APP_VERSION}).`, 'Todo al día');
   } catch (e) {
