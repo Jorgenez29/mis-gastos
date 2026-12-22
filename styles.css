@@ -1504,3 +1504,27 @@ body.locked { overflow: hidden; }
 /* Apariencia elegida en Ajustes (sin elegir: la del sistema) */
 :root[data-theme="light"] { color-scheme: light; }
 :root[data-theme="dark"] { color-scheme: dark; }
+
+/* Aviso de copia de seguridad */
+.backup-card { margin-bottom: 14px; }
+.backup-card p { margin: 6px 0 12px; font-size: 14px; line-height: 1.4; color: var(--muted); }
+.btn.later { background: var(--fill); color: var(--text); }
+
+/* Deshacer un borrado: encima del botón + */
+.undo-toast {
+  position: fixed;
+  left: 16px; right: 16px;
+  bottom: calc(var(--tabbar-h) + var(--safe-bottom) + 90px);
+  max-width: 420px;
+  margin: 0 auto;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 4px 6px 4px 16px;
+  border-radius: 14px;
+  background: #1c1c1e;
+  color: #fff;
+  font-size: 15px;
+  box-shadow: 0 0 0 0.5px rgba(255, 255, 255, .2), 0 8px 24px rgba(0, 0, 0, .3);
+  z-index: 30;
+}
+.undo-toast[hidden] { display: none; }
+.undo-toast button { min-height: 44px; padding: 0 12px; color: #8ac3ee; font-size: 15px; font-weight: 700; }

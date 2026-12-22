@@ -48,6 +48,7 @@
   <main>
     <!-- Movimientos -->
     <section class="tab" id="tab-list">
+      <div id="backupReminder"></div>
       <button type="button" class="search-open" id="searchOpen"><span aria-hidden="true">🔍</span> Buscar en todos los movimientos</button>
       <div class="card summary" id="summary"></div>
       <div id="invMonth"></div>
@@ -192,11 +193,12 @@
       <h2 class="section-title">Datos</h2>
       <div class="card list-group">
         <button class="row link" id="exportCsv">Exportar a Excel (CSV)</button>
+        <div class="row"><span>Última copia de seguridad</span><span class="row-value" id="lastBackup"></span></div>
         <button class="row link" id="exportJson">Crear copia de seguridad</button>
         <button class="row link" id="importJson">Restaurar copia de seguridad</button>
         <button class="row link danger" id="deleteAll">Borrar todos los datos</button>
       </div>
-      <p class="footnote">Los datos se guardan solo en este dispositivo. Haz copias de seguridad de vez en cuando (por ejemplo, guárdalas en iCloud Drive desde el menú Compartir).</p>
+      <p class="footnote" id="dataNote"></p>
       <p class="footnote" id="statsFootnote"></p>
 
       <h2 class="section-title">Apariencia</h2>
@@ -298,6 +300,8 @@
   </div>
 
   <button class="fab" id="fab" aria-label="Añadir movimiento">+</button>
+
+  <div class="undo-toast" id="undoToast" role="status" hidden></div>
 
   <nav class="tabbar">
     <button class="tab-btn active" data-tab="list"><span class="tab-icon">☰</span><span>Movimientos</span></button>

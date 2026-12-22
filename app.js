@@ -6,7 +6,7 @@
  * Importes en céntimos (enteros) para evitar errores de redondeo.
  * ========================================================= */
 
-const APP_VERSION = '32'; // el mismo número que CACHE en sw.js
+const APP_VERSION = '33'; // el mismo número que CACHE en sw.js
 const STORAGE_KEY = 'gastos-app-v1';
 
 /* Perfiles: cada uno con sus propios datos. Jorge conserva la clave original (los datos ya existentes). */
@@ -133,6 +133,7 @@ function el(tag, attrs = {}, ...children) {
 }
 
 /* ---------- Diálogos con el estilo de la app (sustituyen a alert/confirm del navegador) ---------- */
+const openDialogs = new Set(); // cómo cancelar cada diálogo abierto (al bloquear la app se cierran)
 function showDialog({ title = '', message = '', buttons }) {
   return new Promise((resolve) => {
     const prevFocus = document.activeElement;
@@ -153,15 +154,20 @@ function showDialog({ title = '', message = '', buttons }) {
             onclick: () => close(b.value),
           }, b.label)))));
     function onKey(e) {
+      // Con el foco en un botón, Intro pulsa ese botón (no siempre el principal)
+      if (e.key === 'Enter' && box.contains(document.activeElement)) { e.stopPropagation(); return; }
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(cancelBtn.value); }
       else if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); close(primary.value); }
     }
     function close(value) {
       document.removeEventListener('keydown', onKey, true);
+      openDialogs.delete(cancel);
       box.remove();
       if (prevFocus && prevFocus.focus) prevFocus.focus();
       resolve(value);
     }
+    const cancel = () => close(cancelBtn.value);
+    openDialogs.add(cancel);
     document.addEventListener('keydown', onKey, true);
     document.body.append(box);
     box.querySelector('.dialog-btn.primary').focus();
@@ -214,7 +220,9 @@ function daysInMonth(ym) {
 }
 function dayLabel(ds) {
   const today = todayStr();
-  const yesterday = dateToStr(new Date(Date.now() - 86400000));
+  const y = new Date();
+  y.setDate(y.getDate() - 1); // no restar 24 h: los días de cambio de hora tienen 23 o 25
+  const yesterday = dateToStr(y);
   if (ds === today) return 'Hoy';
   if (ds === yesterday) return 'Ayer';
   return capitalize(
@@ -251,11 +259,12 @@ function fmtCompact(cents) {
   return v.toLocaleString('es-ES', { maximumFractionDigits: 0 });
 }
 
-/** Convierte "12,50", "12.5", "12,", "1.234,56" o "1234" a céntimos. Devuelve NaN si no es válido. */
+/** Convierte "12,50", "12.5", "12,", "1.234,56", "1.234" o "1234" a céntimos. Devuelve NaN si no es válido. */
 function parseAmount(input) {
   let s = String(input).trim().replace(/[\s€$£]/g, '');
   if (!s) return NaN;
   if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+  else if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, ''); // 1.500 = mil quinientos
   if (!/^\d+(\.\d{0,2})?$/.test(s)) return NaN;
   return Math.round(parseFloat(s) * 100);
 }
@@ -267,7 +276,7 @@ function parseQty(input) {
   let s = String(input).trim().replace(/\s/g, '');
   if (!s) return NaN;
   if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
-  if (!/^\d+(\.\d{1,8})?$/.test(s)) return NaN;
+  if (!/^\d+(\.\d{0,8})?$/.test(s)) return NaN;
   return round8(parseFloat(s));
 }
 const fmtQty = (q) => q.toLocaleString('es-ES', { maximumFractionDigits: 8 });
@@ -426,8 +435,12 @@ function load() {
   }
 }
 
-/** Guarda en el iPhone y sube los cambios a la nube (si está activada). */
-function save() {
+/**
+ * Guarda en el iPhone y sube los cambios a la nube (si está activada).
+ * auto: lo ha apuntado la app sola (fijos), no el usuario.
+ */
+function save({ auto = false } = {}) {
+  if (typeof notePending === 'function') notePending(auto);
   if (!saveLocalOnly()) return;
   if (typeof cloudPushNow === 'function') cloudPushNow();
 }
@@ -576,32 +589,38 @@ function ruleNextDate(r) {
 /** Precio para una compra automática: el indicado en el fijo (se actualiza al confirmar cada compra). */
 const rulePrice = (r) => r.price;
 
+/**
+ * El identificador sale del fijo y del mes: si dos dispositivos apuntan el mismo mes a la vez,
+ * es el mismo movimiento y no se duplica.
+ */
 function createOccurrence(r, date) {
+  const id = `fijo-${r.id}-${date.slice(0, 7)}`;
+  if ((r.kind === 'investment' ? state.investments : state.transactions).some((x) => x.id === id)) return;
   if (r.kind === 'investment' && r.amountOnly) {
     state.investments.push({
-      id: uid(), op: 'buy', asset: r.asset, name: r.name, symbol: r.symbol, logo: r.logo,
+      id, op: 'buy', asset: r.asset, name: r.name, symbol: r.symbol, logo: r.logo,
       qty: 1, price: r.amount, amountOnly: true, date, note: r.note, createdAt: Date.now(), recurringId: r.id,
     });
   } else if (r.kind === 'investment') {
     const price = rulePrice(r);
     state.investments.push({
-      id: uid(), op: 'buy', asset: r.asset, name: r.name, symbol: r.symbol, logo: r.logo,
+      id, op: 'buy', asset: r.asset, name: r.name, symbol: r.symbol, logo: r.logo,
       qty: round8(r.amount / price), price, date, note: r.note, createdAt: Date.now(),
       recurringId: r.id, pending: true,
     });
   } else {
     const tx = {
-      id: uid(), type: r.kind, amount: r.amount, category: r.category, date, note: r.note,
+      id, type: r.kind, amount: r.amount, category: r.category, date, note: r.note,
       createdAt: Date.now(), recurringId: r.id,
     };
     // Fijo compartido: se apunta mi mitad y la otra mitad le llega al otro perfil
     const rs = r.kind === 'expense' && r.shared && r.shareId && sharedById(r.shareId);
-    if (isLive(rs)) {
+    if (isLive(rs) && !sharedById(id)) {
       // Se usa lo acordado con el otro (si hay un cambio sin aceptar, sigue lo anterior)
       const { mine, partner } = splitHalf(rs.total);
       Object.assign(tx, { amount: mine, category: rs.category, note: rs.note || '' });
       const item = newSharedItem({
-        kind: 'expense', total: rs.total, partnerAmount: partner, category: rs.category, date,
+        id, kind: 'expense', total: rs.total, partnerAmount: partner, category: rs.category, date,
         note: rs.note || '', ruleShareId: rs.id, fromTxId: tx.id, status: rs.status,
       });
       if (rs.status === 'accepted') setEvent(item, 'auto'); // ya aceptado: se le avisa de que se ha apuntado
@@ -622,7 +641,7 @@ function applyRecurring() {
       n++;
     }
   }
-  if (n) { save(); saveShared(); }
+  if (n) { save({ auto: true }); saveShared(); }
   return n;
 }
 
@@ -787,6 +806,8 @@ function unlock(p) {
 
 /** Cierra la sesión: se vacía todo lo que había en pantalla y se vuelve a elegir perfil. */
 function lock() {
+  hideUndo();
+  for (const cancel of [...openDialogs]) cancel(); // nada de preguntas a medias sobre otro perfil
   cloudStop();
   if (!$('#backdrop').hidden) closeSheet();
   closeNotifs(false);
@@ -854,6 +875,7 @@ function loadShared() {
   catch { return { items: [] }; }
 }
 function saveShared() {
+  if (typeof notePendingShared === 'function') notePendingShared();
   if (!saveSharedLocalOnly()) return;
   if (typeof cloudPushNow === 'function') cloudPushNow();
 }
@@ -884,12 +906,14 @@ function setEvent(item, event, notify = true) {
 
 /** Mi parte de un gasto que me han compartido, apuntada en mis movimientos. */
 function addMyShare(i) {
+  const id = `compartido-${i.id}`; // siempre el mismo: con dos dispositivos no se duplica
+  i.toTxId = id;
+  if (state.transactions.some((t) => t.id === id)) return;
   const tx = {
-    id: uid(), type: 'expense', amount: i.partnerAmount, category: i.category, date: i.date,
+    id, type: 'expense', amount: i.partnerAmount, category: i.category, date: i.date,
     note: i.note || '', createdAt: Date.now(), sharedId: i.id,
   };
   state.transactions.push(tx);
-  i.toTxId = tx.id;
 }
 
 /** Aplica en mis datos lo que haya hecho el otro: aceptar, rechazar, borrar o fijos ya aceptados. */
@@ -1342,8 +1366,10 @@ function sharedRow(i) {
     right);
 }
 
+let lastSettleAt = 0; // un doble toque no debe registrar también lo que queda por pagar
 async function recordSettle(ev) {
   ev.preventDefault();
+  if (Date.now() - lastSettleAt < 1000) return;
   const b = sharedBalance();
   const amount = parseAmount($('#settleAmount').value);
   const other = partnerOf();
@@ -1355,6 +1381,7 @@ async function recordSettle(ev) {
     kind: 'settle', from: payer, to: payer === profile.id ? other.id : profile.id,
     total: amount, partnerAmount: 0, date: todayStr(), status: 'accepted',
   });
+  lastSettleAt = Date.now();
   setEvent(item, 'created'); // se le avisa al otro
   saveShared();
   render();
@@ -1436,7 +1463,7 @@ function render() {
   renderBell();
   $$('.tab-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === view.tab));
 
-  if (view.tab === 'list') { renderSummary(); renderInvMonth(); renderList(); }
+  if (view.tab === 'list') { renderBackupReminder(); renderSummary(); renderInvMonth(); renderList(); }
   if (view.tab === 'stats') renderStats();
   if (!$('#searchBackdrop').hidden) renderSearch();
   if (view.tab === 'year') renderYear();
@@ -2230,12 +2257,18 @@ function renderSettings() {
   $('#currencySelect').value = state.settings.currency;
   $('#lockBtn').textContent = cloudMode() ? 'Bloquear la app' : 'Cerrar sesión y cambiar de perfil';
   renderSyncStatus();
+  $('#dataNote').textContent = (cloudMode()
+    ? 'Tus datos se guardan en este dispositivo y en tu cuenta de la nube.'
+    : 'Los datos se guardan solo en este dispositivo.') +
+    ' Haz copias de seguridad de vez en cuando (por ejemplo, guárdalas en iCloud Drive desde el menú Compartir).';
   if (profile) {
     $('#profileCurrent').replaceChildren(avatar(profile), el('span', { class: 'profile-main' },
       el('span', { class: 'tx-title' }, profile.name), el('span', { class: 'tx-note' }, 'Perfil activo')));
   }
   const standalone = window.navigator.standalone || matchMedia('(display-mode: standalone)').matches;
   $('#installHint').hidden = standalone;
+  const lastCopy = profile && backupInfo().last;
+  $('#lastBackup').textContent = lastCopy ? shortDate(dateToStr(new Date(lastCopy))) : 'Ninguna';
   const n = state.transactions.length;
   const m = state.investments.length;
   const f = state.recurring.length;
@@ -3351,6 +3384,38 @@ function openBackdrop() {
   document.body.style.overflow = 'hidden';
 }
 
+/* ---------- Deshacer un borrado ---------- */
+const UNDO_MS = 7000;
+let undoTimer = null;
+function hideUndo() {
+  clearTimeout(undoTimer);
+  $('#undoToast').hidden = true;
+  $('#undoToast').replaceChildren();
+}
+/** Quita unos elementos de los datos y ofrece devolverlos durante unos segundos. */
+function removeWithUndo(message, removed) {
+  const owner = profile;
+  for (const [name, items] of Object.entries(removed)) {
+    const ids = new Set(items.map((x) => x.id));
+    state[name] = state[name].filter((x) => !ids.has(x.id));
+  }
+  save();
+  clearTimeout(undoTimer);
+  const undo = () => {
+    hideUndo();
+    if (profile !== owner) return;
+    for (const [name, items] of Object.entries(removed)) {
+      const have = new Set(state[name].map((x) => x.id));
+      state[name].push(...items.filter((x) => !have.has(x.id)));
+    }
+    save();
+    render();
+  };
+  $('#undoToast').replaceChildren(el('span', {}, message), el('button', { type: 'button', onclick: undo }, 'Deshacer'));
+  $('#undoToast').hidden = false;
+  undoTimer = setTimeout(hideUndo, UNDO_MS);
+}
+
 function openSheet(tx = null) {
   const linked = tx && tx.sharedId && sharedById(tx.sharedId);
   if (isLive(linked)) return openSharedItem(linked);
@@ -3521,7 +3586,11 @@ async function saveForm() {
   if (isRuleForm()) {
     let ok = false;
     const note = $('#noteInput').value.trim().slice(0, 120);
-    await withSharedGuard(() => { ok = saveRule(note); if (ok) save(); });
+    // Solo hace falta conexión si el fijo es (o va a ser) compartido
+    const r = view.editingRuleId && ruleById(view.editingRuleId);
+    const touchesShared = (view.formType === 'expense' && $('#shareToggle').checked) || !!(r && r.shareId && isLive(sharedById(r.shareId)));
+    const action = () => { ok = saveRule(note); if (ok) save(); };
+    if (touchesShared) await withSharedGuard(action); else action();
     if (!ok) return;
     closeSheet();
     render();
@@ -3685,6 +3754,7 @@ function saveRule(note) {
     state.recurring.push(r);
     syncRuleShare(r);
   }
+  save(); // el fijo, antes de lo que se apunte solo por él
   applyRecurring();
   return true;
 }
@@ -3702,13 +3772,16 @@ async function deleteCurrent() {
     if (!await appConfirm('Ya no se apuntará más. Los movimientos que ya creó se mantienen.',
       { title: '¿Eliminar este fijo?', ok: 'Eliminar', danger: true })) return;
     const id = view.editingRuleId;
-    await withSharedGuard(() => {
-      const r = ruleById(id);
-      const rs = r && r.shareId && sharedById(r.shareId);
-      if (isLive(rs)) cancelShared(rs);
-      state.recurring = state.recurring.filter((x) => x.id !== id);
-      save();
-    });
+    const r = ruleById(id);
+    const rs = r && r.shareId && sharedById(r.shareId);
+    if (isLive(rs)) {
+      // Compartido: al otro ya le llega el aviso, así que no se puede deshacer
+      await withSharedGuard(() => {
+        cancelShared(sharedById(rs.id));
+        state.recurring = state.recurring.filter((x) => x.id !== id);
+        save();
+      });
+    } else if (r) removeWithUndo('Fijo eliminado', { recurring: [r] });
     closeSheet();
     render();
     return;
@@ -3720,8 +3793,10 @@ async function deleteCurrent() {
       ? appConfirm('También se borrará su beneficio o pérdida de Ingresos.', { title: '¿Eliminar esta venta?', ok: 'Eliminar', danger: true })
       : appConfirm('', { title: op.amountOnly ? '¿Eliminar esta aportación?' : '¿Eliminar esta compra?', ok: 'Eliminar', danger: true });
     if (!await ask) return;
-    state.investments = state.investments.filter((o) => o.id !== op.id);
-    state.transactions = state.transactions.filter((t) => t.investmentId !== op.id);
+    removeWithUndo(op.op === 'sell' ? 'Venta eliminada' : op.amountOnly ? 'Aportación eliminada' : 'Compra eliminada', {
+      investments: state.investments.filter((o) => o.id === op.id),
+      transactions: state.transactions.filter((t) => t.investmentId === op.id),
+    });
   } else if (view.editingId) {
     const t = state.transactions.find((x) => x.id === view.editingId);
     const si = t && t.sharedId && sharedById(t.sharedId);
@@ -3738,25 +3813,59 @@ async function deleteCurrent() {
       render();
       return;
     } else if (!await appConfirm('', { title: '¿Eliminar este movimiento?', ok: 'Eliminar', danger: true })) return;
-    state.transactions = state.transactions.filter((x) => x.id !== view.editingId);
+    removeWithUndo('Movimiento eliminado', { transactions: state.transactions.filter((x) => x.id === view.editingId) });
   } else {
     return;
   }
-  save();
   closeSheet();
   render();
 }
 
+/* ---------- Aviso para hacer una copia de seguridad cada 6 meses ----------
+ * De este dispositivo y de cada perfil: cuándo se hizo la última y hasta cuándo se ha aplazado.
+ */
+const BACKUP_MONTHS = 6;
+const BACKUP_SNOOZE_DAYS = 7;
+const backupKey = () => `${profile.key}-copia`;
+function backupInfo() {
+  try { return JSON.parse(localStorage.getItem(backupKey())) || {}; } catch { return {}; }
+}
+function setBackupInfo(changes) {
+  try { localStorage.setItem(backupKey(), JSON.stringify({ ...backupInfo(), ...changes })); } catch (e) { console.warn('Sin espacio', e); }
+}
+/** Toca si han pasado 6 meses desde la última copia (o, sin ninguna, desde el primer movimiento). */
+function backupDue(now = Date.now()) {
+  if (!profile || !state.transactions.length) return false;
+  const { last, snooze } = backupInfo();
+  if (snooze > now) return false;
+  const from = new Date(last || strToDate(state.transactions.reduce((a, t) => (t.date < a ? t.date : a), '9999-12-31')).getTime());
+  from.setMonth(from.getMonth() + BACKUP_MONTHS);
+  return from.getTime() <= now;
+}
+function renderBackupReminder() {
+  const box = $('#backupReminder');
+  if (!backupDue()) { box.replaceChildren(); return; }
+  const { last } = backupInfo();
+  box.replaceChildren(el('div', { class: 'card backup-card' },
+    el('strong', {}, '💾 Guarda una copia de seguridad'),
+    el('p', {}, (last ? `La última es del ${shortDate(dateToStr(new Date(last)))}. ` : 'Aún no has hecho ninguna en este dispositivo. ') +
+      'En el iPhone, elige «Guardar en Archivos».'),
+    el('div', { class: 'notif-actions' },
+      el('button', { type: 'button', class: 'btn later', onclick: () => { setBackupInfo({ snooze: Date.now() + BACKUP_SNOOZE_DAYS * 86400000 }); render(); } }, 'Más tarde'),
+      el('button', { type: 'button', class: 'btn accept', onclick: exportJson }, 'Descargar copia'))));
+}
+
 /* ---------- Exportar / importar ---------- */
+/** Devuelve false si se ha cancelado el menú Compartir. */
 async function shareOrDownload(filename, content, mime) {
   const file = new File([content], filename, { type: mime });
   // En iPhone, el menú Compartir permite guardar en Archivos / iCloud Drive o enviarlo.
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
     try {
       await navigator.share({ files: [file], title: filename });
-      return;
+      return true;
     } catch (e) {
-      if (e.name === 'AbortError') return;
+      if (e.name === 'AbortError') return false;
     }
   }
   const url = URL.createObjectURL(file);
@@ -3765,6 +3874,7 @@ async function shareOrDownload(filename, content, mime) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 2000);
+  return true;
 }
 
 function exportCsv() {
@@ -3803,12 +3913,16 @@ function exportCsv() {
   shareOrDownload(`gastos-${profile.id}-${todayStr()}.csv`, '﻿' + lines.join('\r\n'), 'text/csv');
 }
 
-function exportJson() {
-  shareOrDownload(
+async function exportJson() {
+  const owner = profile;
+  const ok = await shareOrDownload(
     `gastos-copia-${profile.id}-${todayStr()}.json`,
     JSON.stringify({ ...state, shared: shared.items, exportedAt: new Date().toISOString() }, null, 2),
     'application/json'
   );
+  if (!ok || profile !== owner) return;
+  setBackupInfo({ last: Date.now(), snooze: 0 });
+  render();
 }
 
 async function importJson(file) {
@@ -4194,7 +4308,7 @@ function bindEvents() {
     if ($('#lockScreen').hidden || !lockState.pick) return;
     if (/^\d$/.test(e.key)) pinKey(e.key);
     else if (e.key === 'Backspace') pinKey('del');
-    else if (e.key === 'Escape') showLockChoose();
+    else if (e.key === 'Escape' && !$('#lockBack').hidden) showLockChoose(); // dispositivo vinculado: solo su perfil
   });
   $('#cancelBtn').addEventListener('click', closeSheet);
   $('#backdrop').addEventListener('click', (e) => { if (e.target.id === 'backdrop') closeSheet(); });

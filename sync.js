@@ -30,6 +30,7 @@ const cloud = {
   got: null,
   live: false,
   starting: false,
+  broken: false, // se ha cortado la escucha de la nube: hay que volver a empezar
   status: 'off', // off | connecting | live | offline | error
 };
 
@@ -64,7 +65,7 @@ function cloudBoot() {
   if (!cloudMode()) return;
   cloud.status = 'connecting';
   const attach = () => {
-    if (cloud.backend || cloud.failed) return;
+    if (cloud.backend) return;
     if (!window.CloudBackend) {
       cloud.failed = true;
       cloud.status = 'error';
@@ -72,6 +73,7 @@ function cloudBoot() {
       return;
     }
     cloud.backend = window.CloudBackend;
+    cloud.failed = false; // aunque haya tardado, ya está
     cloud.backend.onAuth((user) => {
       cloud.user = user;
       cloud.authKnown = true;
@@ -91,6 +93,7 @@ function cloudBoot() {
 }
 
 function onCloudAuthKnown() {
+  if (!cloudMode()) return; // mientras tanto se ha elegido usar la app sin nube
   if (profile) {
     // Ya dentro (entró con el PIN y los datos del iPhone): se conecta ahora
     if (cloud.user && linkedProfile() === profile) cloudStart();
@@ -207,6 +210,9 @@ function enableCloud() {
 }
 
 async function cloudSignOut() {
+  if (profile && pendingRead(profile.key)) {
+    return appAlert('Hay cambios hechos en este dispositivo que aún no se han subido a la nube. Conéctate a internet, espera a que ponga «Sincronizado» e inténtalo de nuevo.', 'Quedan cambios por subir');
+  }
   const ok = await appConfirm(
     'Tus datos siguen guardados en la nube. Se borrará la copia de este iPhone y, para volver a usar la app aquí, tendrás que iniciar sesión otra vez.',
     { title: '¿Cerrar sesión en este iPhone?', ok: 'Cerrar sesión', danger: true });
@@ -231,6 +237,7 @@ function cloudStop() {
   cloud.unsubs = [];
   cloud.live = false;
   cloud.starting = false;
+  cloud.broken = false;
   cloud.synced = null;
   cloud.got = null;
   if (cloud.status === 'live') cloud.status = 'connecting';
@@ -238,6 +245,7 @@ function cloudStop() {
 
 function onCloudError(e) {
   console.warn('Error de sincronización', e);
+  cloud.broken = true; // Firebase no vuelve a escuchar solo: se reinicia al volver a la app
   cloud.status = e && e.code === 'permission-denied' ? 'error' : 'offline';
   renderSyncStatus();
 }
@@ -253,7 +261,9 @@ function backupLocalBeforeCloud(uid) {
 }
 
 async function cloudStart() {
-  if (!profile || !cloud.user || !cloud.backend || cloud.starting || cloud.live) return;
+  if (!profile || !cloud.user || !cloud.backend || cloud.starting) return;
+  if (cloud.broken) cloudStop();
+  if (cloud.live || cloud.unsubs.length) return; // conectada o esperando los primeros datos
   const me = profile;
   const uid = cloud.user.uid;
   const base = `users/${uid}`;
@@ -286,32 +296,134 @@ async function cloudStart() {
 
   cloud.got = {};
   const need = ['tx', 'inv', 'rec', 'meta', 'shared'];
-  const ready = (k) => {
+  // Hasta tenerlo todo no se toca lo que hay en pantalla; entonces se junta de una vez
+  const first = (k, data) => {
     if (!cloud.got) return;
-    cloud.got[k] = true;
-    if (!cloud.live && need.every((n) => cloud.got[n])) cloudGoLive();
+    cloud.got[k] = data;
+    if (!cloud.live && need.every((n) => n in cloud.got)) cloudGoLive();
   };
   for (const [k, name] of Object.entries(CLOUD_COLS)) {
     cloud.unsubs.push(cloud.backend.subscribe(`${base}/${k}`, (docs) => {
-      onRemoteList(k, name, docs);
-      ready(k);
+      if (cloud.live) onRemoteList(k, name, docs); else first(k, docs);
     }, onCloudError));
   }
   cloud.unsubs.push(cloud.backend.subscribeDoc(`${base}/meta/main`, (d) => {
-    if (profile && d && d.settings) {
-      const norm = normalize({ transactions: [], settings: d.settings }).settings;
-      state.settings = norm;
-      if (cloud.synced) cloud.synced.settings = stableJson(norm);
-      saveLocalOnly();
-      if (cloud.live) render();
-    }
-    ready('meta');
+    if (cloud.live) { onRemoteSettings(d); render(); } else first('meta', d);
   }, onCloudError));
   cloud.unsubs.push(cloud.backend.subscribe('shared', (docs) => {
-    onRemoteShared(docs);
-    ready('shared');
+    if (cloud.live) onRemoteShared(docs); else first('shared', docs);
   }, onCloudError));
   cloud.starting = false;
+}
+
+/* ---------- Cambios hechos antes de conectar ----------
+ * Desde que se abre la app hasta que responde la nube (o toda la sesión, sin cobertura) se puede
+ * seguir apuntando. Lo que se añade, cambia o borra en ese rato se anota aquí y, al conectar, se
+ * junta con lo de la nube en lugar de perderse.
+ *   { tx: { id: 1 | 2 }, inv, rec, shared, settings }   1 = lo hizo el usuario, 2 = un fijo automático
+ */
+const pendingKey = (key) => `${key}-sin-subir`;
+function pendingRead(key) {
+  try { return JSON.parse(localStorage.getItem(pendingKey(key))) || null; } catch { return null; }
+}
+function pendingWrite(key, p) {
+  try { localStorage.setItem(pendingKey(key), JSON.stringify(p)); } catch (e) { console.warn('Sin espacio', e); }
+}
+/** ¿Hay que anotar? Solo en un dispositivo ya unido a la cuenta y mientras no esté conectado. */
+function pendingActive() {
+  const l = cloudLink();
+  return !!(profile && cloud.configured && !cloud.live && l && l.profile === profile.id);
+}
+function changedIds(before, now) {
+  const old = new Map((before || []).map((o) => [o.id, stableJson(o)]));
+  const ids = [];
+  for (const o of now) {
+    if (old.get(o.id) !== stableJson(o)) ids.push(o.id);
+    old.delete(o.id);
+  }
+  return [...ids, ...old.keys()]; // nuevos o cambiados, y borrados
+}
+/** Se llama justo antes de guardar: compara con lo que había guardado. */
+function notePending(auto) {
+  if (!pendingActive()) return;
+  let before = {};
+  try { before = JSON.parse(localStorage.getItem(profile.key)) || {}; } catch { /* no había nada legible */ }
+  const p = pendingRead(profile.key) || {};
+  let any = false;
+  for (const [k, name] of Object.entries(CLOUD_COLS)) {
+    for (const id of changedIds(before[name], state[name])) {
+      p[k] = p[k] || {};
+      if (p[k][id] !== 1) p[k][id] = auto ? 2 : 1;
+      any = true;
+    }
+  }
+  if (!auto && stableJson(before.settings || defaultState().settings) !== stableJson(state.settings)) { p.settings = 1; any = true; }
+  if (any) pendingWrite(profile.key, p);
+}
+function notePendingShared() {
+  if (!pendingActive()) return;
+  const have = new Set(loadShared().items.map((i) => i.id));
+  const fresh = shared.items.filter((i) => !have.has(i.id));
+  if (!fresh.length) return;
+  const p = pendingRead(profile.key) || {};
+  p.shared = p.shared || {};
+  for (const i of fresh) p.shared[i.id] = 1;
+  pendingWrite(profile.key, p);
+}
+
+/** Lo de la nube con los cambios de este dispositivo que aún no se habían subido. */
+function mergePending(k, remote, local, marks, remoteRules, newRules) {
+  if (!marks) return remote;
+  const out = new Map(remote.map((o) => [o.id, o]));
+  const mine = new Map(local.map((o) => [o.id, o]));
+  for (const [id, who] of Object.entries(marks)) {
+    const l = mine.get(id), r = out.get(id);
+    if (!l) { if (who === 1) out.delete(id); continue; }
+    if (k === 'rec') {
+      if (!r && who !== 1) continue; // el fijo se borró en otro dispositivo
+      const last = r && r.lastMonth > l.lastMonth ? r.lastMonth : l.lastMonth;
+      out.set(id, { ...(who === 1 ? l : r), lastMonth: last });
+    } else if (who === 1) {
+      out.set(id, l);
+    } else if (!r) {
+      // Apuntado solo por un fijo: vale si en la nube ese mes no se había apuntado ya (y borrado)
+      const rule = remoteRules.get(l.recurringId);
+      if (rule ? rule.lastMonth < l.date.slice(0, 7) : newRules.has(l.recurringId)) out.set(id, l);
+    }
+  }
+  return [...out.values()];
+}
+
+/** Primeros datos de la nube: se juntan con lo que se haya hecho mientras conectaba. */
+function applyFirstData() {
+  const got = cloud.got;
+  const p = pendingRead(profile.key) || {};
+  const remote = {};
+  for (const [k, name] of Object.entries(CLOUD_COLS)) {
+    remote[k] = normalize({ transactions: [], [name]: got[k] })[name];
+    cloud.synced[k] = new Map(remote[k].map((o) => [o.id, stableJson(o)]));
+  }
+  const rules = new Map(remote.rec.map((r) => [r.id, r]));
+  const newRules = new Set(Object.keys(p.rec || {}).filter((id) => p.rec[id] === 1 && !rules.has(id)));
+  for (const [k, name] of Object.entries(CLOUD_COLS)) {
+    state[name] = mergePending(k, remote[k], state[name], p[k], rules, newRules);
+  }
+  const mySettings = state.settings;
+  onRemoteSettings(got.meta);
+  if (p.settings) state.settings = mySettings;
+  const myShared = shared.items.filter((i) => p.shared && p.shared[i.id]);
+  onRemoteShared(got.shared);
+  const have = new Set(shared.items.map((i) => i.id));
+  shared.items.push(...myShared.filter((i) => !have.has(i.id)));
+  saveLocalOnly();
+  saveSharedLocalOnly();
+}
+
+function onRemoteSettings(d) {
+  if (!profile || !d || !d.settings) return;
+  state.settings = normalize({ transactions: [], settings: d.settings }).settings;
+  if (cloud.synced) cloud.synced.settings = stableJson(state.settings);
+  saveLocalOnly();
 }
 
 function onRemoteList(k, name, docs) {
@@ -375,17 +487,19 @@ function hasNewNotifs() {
  */
 function cloudResume() {
   if (!profile || !cloud.user || !cloud.backend) return;
-  if (!cloud.live) { cloudStart(); return; }
+  if (!cloud.live || cloud.broken) { cloudStart(); return; }
   if (cloud.hold || !navigator.onLine || !cloud.backend.reconnect) return;
   cloud.backend.reconnect().catch((e) => console.warn('No se pudo reconectar', e));
 }
 
 function cloudGoLive() {
+  applyFirstData();
   cloud.live = true;
   cloud.status = 'live';
   syncShared();
   applyRecurring();
   cloudPushNow(); // sube lo que estuviera pendiente (shared locales, fijos…)
+  localStorage.removeItem(pendingKey(profile.key)); // ya está en la cola de Firebase
   render();
   cloud.knownNotifs = notifKeys();
   if (!$('#notifBackdrop').hidden) renderNotifs(); // con los datos recién llegados
@@ -499,14 +613,14 @@ function sharedConflict() {
  * Sin nube se aplica directamente. Devuelve true si el cambio se ha hecho.
  */
 async function withSharedGuard(action) {
-  if (!(cloudMode() && cloud.user && cloud.backend && cloud.synced)) { action(); return true; }
+  if (!cloudMode()) { action(); return true; }
   if (cloud.hold) return false; // ya hay uno en curso (p. ej. doble toque)
   const other = partnerOf().name;
   const noNet = async () => {
     await appAlert(`Para responder, modificar o eliminar un gasto compartido hace falta conexión a internet. Así ${other} y tú no os pisáis los cambios.`, 'Sin conexión');
     return false;
   };
-  if (!cloud.live || !navigator.onLine) return noNet();
+  if (!cloud.live || !cloud.user || !navigator.onLine) return noNet();
 
   const before = { state: plainCopy(state), shared: plainCopy(shared) };
   cloud.hold = true;

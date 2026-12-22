@@ -1,6 +1,6 @@
 # Mis Gastos (PWA para iPhone)
 
-App web instalable para registrar gastos e ingresos. Funciona sin conexión y guarda los datos solo en el dispositivo.
+App web instalable para registrar gastos e ingresos. Funciona sin conexión y guarda los datos en el dispositivo (y, si se activa, en la nube).
 
 ## Funciones
 - Gastos e ingresos con categoría, fecha y nota (pulsa un movimiento para editarlo o borrarlo)
