@@ -19,6 +19,7 @@ App web instalable para registrar gastos e ingresos. Funciona sin conexión y gu
 - Exportar a Excel (CSV) y copia de seguridad / restauración (JSON)
 
 ## Buscador de inversiones y logos
+- `motion.js`: animaciones de la interfaz (entradas, cierres, selectores deslizantes). Sin librerías; respeta «Reducir movimiento».
 - `market-list.js`: lista incluida de empresas (EE. UU., IBEX 35, Europa) y ETFs populares. Funciona sin conexión.
   Para añadir más, agrega `['TICKER', 'Nombre']` en la sección que toque.
 - Criptos: se descarga el top 250 de CoinGecko (gratis, sin clave) y se guarda 7 días. Si no está, se busca en CoinGecko.

@@ -462,7 +462,7 @@ function afterRemoteChange() {
   cloudPushNow();
   render();
   if (!$('#notifBackdrop').hidden) renderNotifs();
-  else if (hasNewNotifs() && $('#backdrop').hidden && !document.querySelector('.dialog-backdrop, .dialog')) openNotifs();
+  else if (hasNewNotifs() && $('#backdrop').hidden && !document.querySelector('.dialog-backdrop:not(.ghost)')) openNotifs();
 }
 
 /** Claves de los avisos pendientes: cambian si llega uno nuevo (o un evento nuevo en uno que ya estaba). */

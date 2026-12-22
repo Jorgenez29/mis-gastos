@@ -6,7 +6,7 @@
  * Importes en céntimos (enteros) para evitar errores de redondeo.
  * ========================================================= */
 
-const APP_VERSION = '34'; // el mismo número que CACHE en sw.js
+const APP_VERSION = '35'; // el mismo número que CACHE en sw.js
 const STORAGE_KEY = 'gastos-app-v1';
 
 /* Perfiles: cada uno con sus propios datos. Jorge conserva la clave original (los datos ya existentes). */
@@ -162,6 +162,7 @@ function showDialog({ title = '', message = '', buttons }) {
     function close(value) {
       document.removeEventListener('keydown', onKey, true);
       openDialogs.delete(cancel);
+      ghostOut(box, 180);
       box.remove();
       if (prevFocus && prevFocus.focus) prevFocus.focus();
       resolve(value);
@@ -792,10 +793,12 @@ function unlock(p) {
   view.tab = 'list';
   syncShared(); // respuestas del otro perfil a mis gastos compartidos
   applyRecurring(); // fijos pendientes de este perfil
+  ghostOut($('#lockScreen'), 380);
   $('#lockScreen').hidden = true;
   lockState.pick = null;
   lockState.pin = '';
   document.body.classList.remove('locked');
+  playEnter();
   render();
   window.scrollTo(0, 0);
   // Si el otro perfil le ha enviado gastos compartidos, se le muestran nada más entrar
@@ -820,6 +823,8 @@ function lock() {
   $('#pinError').hidden = true;
   render();
   showLockStart();
+  clearGhosts(); // nada de lo que se veía se queda en pantalla
+  shownBalance = null;
   $('#lockScreen').hidden = false;
   document.body.classList.add('locked');
   applyUpdate(); // si hay una versión nueva esperando, este es buen momento
@@ -1048,8 +1053,21 @@ function ruleShareLabel(r) {
 function sharedTag(t) {
   const i = t.sharedId && sharedById(t.sharedId);
   if (!isLive(i)) return null;
-  const wait = i.status === 'pending';
-  return el('span', { class: 'shared-tag' + (wait ? ' wait' : '') }, wait ? `⏳ Falta ${profName(i.to)}` : `👥 Con ${profName(i.from === profile.id ? i.to : i.from)}`);
+  return waitTag(i) || el('span', { class: 'shared-tag' }, `👥 Con ${profName(i.from === profile.id ? i.to : i.from)}`);
+}
+
+/** Qué falta por aceptar en algo compartido (null = nada). mine: te toca responder a ti. */
+function waitOf(i) {
+  if (!isLive(i) || i.kind === 'settle') return null;
+  const me = profile.id, other = partnerOf().name;
+  if (i.status === 'pending') return i.to === me ? { mine: true, text: 'Pendiente: responde' } : { text: `Pendiente de ${other}` };
+  if (i.proposal) return i.proposal.by === me ? { text: `Cambio pendiente de ${other}` } : { mine: true, text: 'Cambio pendiente: revisa' };
+  return null;
+}
+/** Etiqueta ámbar: rellena si te toca a ti, con borde si esperas al otro. */
+function waitTag(i) {
+  const wait = waitOf(i);
+  return wait && el('span', { class: 'wait-tag' + (wait.mine ? ' mine' : '') }, el('i', { 'aria-hidden': 'true' }), wait.text);
 }
 
 /** Lo que tengo que responder y los avisos que aún no he visto. */
@@ -1111,7 +1129,7 @@ function renderBell() {
   $$('[data-bell]').forEach((b) => {
     b.hidden = !profile;
     b.replaceChildren(...[
-      el('span', { 'aria-hidden': 'true' }, '🔔'),
+      lineIcon('bell'),
       n ? el('span', { class: 'badge' }, n > 9 ? '9+' : String(n)) : null,
     ].filter(Boolean));
     b.setAttribute('aria-label', n ? `Notificaciones: ${n} nuevas` : 'Notificaciones');
@@ -1170,7 +1188,7 @@ function renderNotifs() {
           el('span', {}, infoText(i))))));
   }
   if (!nodes.length) {
-    nodes.push(el('div', { class: 'empty' }, el('div', { class: 'big' }, '🔔'), el('div', {}, 'No tienes notificaciones.')));
+    nodes.push(emptyState(['sleep'], 'bell', 'Todo tranquilo', 'No tienes notificaciones.'));
   }
   $('#notifList').replaceChildren(...nodes);
 }
@@ -1184,6 +1202,7 @@ function openNotifs() {
 /** Al cerrar, las novedades quedan vistas (lo que hay que responder sigue ahí). */
 function closeNotifs(markSeen = true) {
   if ($('#notifBackdrop').hidden) return;
+  ghostOut($('#notifBackdrop'));
   $('#notifBackdrop').hidden = true;
   unlockScroll();
   if (markSeen && profile) {
@@ -1347,14 +1366,13 @@ function sharedRow(i) {
   if (i.kind === 'settle') {
     icon = el('span', { class: 'cat-icon', style: 'background:#8e8e9326' }, '💸');
     title = i.from === me ? `Pagaste a ${other}` : `${other} te pagó`;
-    sub = `Pago para saldar cuentas · ${compactDay(i.date)}`;
+    sub = `Pago · ${compactDay(i.date)}${i.createdBy === me ? ' · Toca para borrarlo' : ''}`;
     right = el('span', { class: 'tx-amount' }, fmt(i.total));
   } else {
     const cat = catById(i.category);
     icon = el('span', { class: 'cat-icon', style: `background:${cat.color}26` }, cat.icon);
     title = sharedDesc(i);
-    let status = { pending: ' · ⏳ Pendiente', rejected: ' · ✗ Rechazado', cancelled: ' · Eliminado' }[i.status] || '';
-    if (isLive(i) && i.proposal) status += i.proposal.by === me ? ` · ✏️ Cambio esperando a ${other}` : ' · ✏️ Cambio por revisar';
+    let status = { rejected: ' · ✗ Rechazado', cancelled: ' · Eliminado' }[i.status] || '';
     if (i.kind === 'rule') {
       sub = `Paga ${payer} · día ${i.day} de cada mes${status}`;
       right = el('span', { class: 'tx-amount stacked' },
@@ -1379,62 +1397,61 @@ function sharedRow(i) {
     }
     if (isLive(i)) openSharedItem(i);
   };
-  return el('button', { class: 'tx' + (i.status === 'rejected' || i.status === 'cancelled' ? ' paused' : ''), type: 'button', onclick },
+  return el('button', { class: 'tx' + (i.status === 'rejected' || i.status === 'cancelled' ? ' paused' : '') + (waitOf(i) ? ' waiting' : '') + flashCls(i.id), style: flashStyle(i.id), type: 'button', onclick },
     icon,
-    el('span', { class: 'tx-main' }, el('div', { class: 'tx-title' }, title), el('div', { class: 'tx-note' }, sub)),
+    el('span', { class: 'tx-main' }, el('div', { class: 'tx-title' }, title), el('div', { class: 'tx-note' }, sub),
+      waitTag(i)),
     right);
 }
 
-let lastSettleAt = 0; // un doble toque no debe registrar también lo que queda por pagar
-async function recordSettle(ev) {
-  ev.preventDefault();
-  if (Date.now() - lastSettleAt < 1000) return;
+/** Salda toda la deuda. Un doble toque no hace nada: tras el primero ya no se debe nada. */
+async function recordSettle() {
   const b = sharedBalance();
-  const amount = parseAmount($('#settleAmount').value);
+  if (!b) return;
+  const amount = Math.abs(b);
   const other = partnerOf();
-  if (!(amount > 0)) return appAlert('Escribe el importe pagado, por ejemplo 25 o 25,50.', 'Importe no válido');
-  if (amount > Math.abs(b) && !await appConfirm(`Ahora mismo se deben ${fmt(Math.abs(b))} y has puesto ${fmt(amount)}.`,
-    { title: '¿Registrar un pago mayor que la deuda?', ok: 'Registrar' })) return;
   const payer = b > 0 ? other.id : profile.id; // paga quien debe
   const item = newSharedItem({
     kind: 'settle', from: payer, to: payer === profile.id ? other.id : profile.id,
     total: amount, partnerAmount: 0, date: todayStr(), status: 'accepted',
   });
-  lastSettleAt = Date.now();
   setEvent(item, 'created'); // se le avisa al otro
   saveShared();
+  flash(item.id);
   render();
+  const owner = profile;
+  showUndo(`Pago de ${fmt(amount)} registrado`, async () => {
+    if (profile !== owner) return;
+    await withSharedGuard(() => cancelShared(sharedById(item.id)));
+    if (profile === owner) render();
+  });
 }
 
 function renderShared() {
   const me = profile.id;
   const other = partnerOf();
   const b = sharedBalance();
-  $('#sharedBalance').replaceChildren(...[
-    el('div', { class: 'shared-who' },
-      avatar(profile), el('span', { class: 'shared-arrow', 'aria-hidden': 'true' }, '⇆'), avatar(other)),
-    el('div', { class: 'balance-label' }, b > 0 ? `${other.name} te debe` : b < 0 ? `Le debes a ${other.name}` : 'Estáis en paz'),
-    el('div', { class: 'balance ' + (b > 0 ? 'pos' : b < 0 ? 'neg' : '') }, fmt(Math.abs(b))),
-    b !== 0
-      ? el('form', { class: 'settle-form', onsubmit: recordSettle },
-          el('input', { id: 'settleAmount', type: 'text', inputmode: 'decimal', value: centsToInput(Math.abs(b)), 'aria-label': 'Importe pagado', autocomplete: 'off' }),
-          el('button', { type: 'submit', class: 'btn accept' }, b > 0 ? `${other.name} me ha pagado` : `He pagado a ${other.name}`))
-      : el('p', { class: 'muted-text' }, 'Cuando uno pague un gasto compartido, aquí verás quién le debe dinero a quién.'),
-  ]);
+  $('#sharedBalance').replaceChildren(
+    el('div', { class: 'debt-title' }, b > 0 ? `${other.name} te debe` : b < 0 ? `Le debes a ${other.name}` : 'Estáis en paz'),
+    debtScene(b === 0 ? null : (b > 0 ? me : other.id) === 'ana' ? 'panda' : 'cat',
+      b && el('div', { class: 'balance ' + (b > 0 ? 'pos' : 'neg') }, fmt(Math.abs(b)))),
+    b
+      ? el('button', { type: 'button', class: 'btn accept settle-btn', onclick: recordSettle }, b > 0 ? `${other.name} me ha pagado` : `He pagado a ${other.name}`)
+      : el('p', { class: 'debt-note' }, 'Nadie le debe dinero a nadie.'));
 
   const items = shared.items.filter((i) => i.from === me || i.to === me);
   const lists = [];
-  const section = (title, rows, right = '') => {
+  const section = (title, rows, right = '', cls = '') => {
     if (rows.length) {
-      lists.push(el('div', { class: 'day-header' }, el('span', {}, title), el('span', {}, right)),
-        el('div', { class: 'day-group' }, rows.map(sharedRow)));
+      lists.push(el('div', { class: 'day-header' + cls }, el('span', {}, title), el('span', {}, right)),
+        el('div', { class: 'day-group' + cls }, rows.map(sharedRow)));
     }
   };
   const ruleStatus = (i) => i.ruleShareId && sharedById(i.ruleShareId) && sharedById(i.ruleShareId).status;
-  section('Pendientes de respuesta',
-    items.filter((i) => i.status === 'pending' && i.kind === 'expense' && ruleStatus(i) !== 'pending')
-      .concat(items.filter((i) => i.status === 'pending' && i.kind === 'rule'))
-      .sort((a, c) => c.createdAt - a.createdAt));
+  const pending = items.filter((i) => i.status === 'pending' && i.kind === 'expense' && ruleStatus(i) !== 'pending')
+    .concat(items.filter((i) => i.status === 'pending' && i.kind === 'rule'))
+    .sort((a, c) => (c.to === me) - (a.to === me) || c.createdAt - a.createdAt); // primero lo que te toca responder
+  section(`⏳ Pendientes (${pending.length})`, pending, 'Aún no cuenta en el saldo', ' pending');
   section('Fijos compartidos', items.filter((i) => i.kind === 'rule' && i.status === 'accepted').sort((a, c) => a.day - c.day));
 
   // Historial por mes
@@ -1452,10 +1469,8 @@ function renderShared() {
     section(monthLabel(m), rows, total ? `${fmt(total)} compartido` : '');
   }
   if (!lists.length) {
-    lists.push(el('div', { class: 'empty' },
-      el('div', { class: 'big' }, '👥'),
-      el('div', {}, 'Aún no hay gastos compartidos.'),
-      el('div', {}, `Al añadir un gasto, activa «Compartir con ${other.name}» y se dividirá a medias (o con el porcentaje que elijas).`)));
+    lists.push(emptyState([], null, 'Nada compartido todavía',
+      `Al añadir un gasto, toca «Compartir» y se dividirá con ${other.name}.`));
   }
   lists.push(el('p', { class: 'footnote' },
     `Los gastos compartidos se dividen a medias, salvo que elijas otro porcentaje, y a cada uno se le apunta su parte en Movimientos (a ${other.name}, cuando lo acepta). ` +
@@ -1480,7 +1495,10 @@ function render() {
   $('#fab').hidden = view.tab === 'settings';
   for (const name of ['list', 'stats', 'year', 'fixed', 'shared', 'settings']) $(`#tab-${name}`).hidden = view.tab !== name;
   renderBell();
-  $$('.tab-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === view.tab));
+  $$('.tab-btn').forEach((b, i) => {
+    b.classList.toggle('active', b.dataset.tab === view.tab);
+    if (b.dataset.tab === view.tab) $('.tabbar').style.setProperty('--tab', i); // el fondo se desliza hasta ella
+  });
 
   if (view.tab === 'list') { renderBackupReminder(); renderSummary(); renderInvMonth(); renderList(); }
   if (view.tab === 'stats') renderStats();
@@ -1490,6 +1508,22 @@ function render() {
   if (view.tab === 'shared' && profile) renderShared();
   if (view.tab === 'settings') renderSettings();
 }
+
+/** Cambia de mes o de año: el contenido entra por el lado que toca. */
+function goMonth(ym) {
+  if (ym === view.month) return;
+  playEnter(ym > view.month ? 1 : -1);
+  view.month = ym;
+  render();
+}
+const TAB_ORDER = ['list', 'stats', 'year', 'fixed', 'shared', 'settings'];
+function goTab(tab) {
+  if (tab !== view.tab) playEnter(TAB_ORDER.indexOf(tab) > TAB_ORDER.indexOf(view.tab) ? 1 : -1);
+  view.tab = tab;
+  render();
+  window.scrollTo(0, 0);
+}
+let shownBalance = null; // último balance que se ha visto, para contar desde él
 
 function renderMonthPicker() {
   const year = view.month.slice(0, 4);
@@ -1511,7 +1545,7 @@ function renderMonthPicker() {
         class: cls.join(' '),
         'aria-selected': ym === view.month ? 'true' : 'false',
         'aria-label': monthLabel(ym),
-        onclick: () => { view.month = ym; render(); },
+        onclick: () => goMonth(ym),
       }, label);
     })
   );
@@ -1532,6 +1566,9 @@ function renderSummary() {
         el('span', {}, el('small', {}, 'Ingresos'), el('strong', {}, fmt(income))))
     )
   );
+
+  if (shownBalance != null) countTo(box.querySelector('.balance'), shownBalance, balance, fmt);
+  shownBalance = profile ? balance : null;
 
   const budget = state.settings.budget;
   if (budget > 0) {
@@ -1572,7 +1609,7 @@ function invRow(op) {
       el('span', {}, fmt(d.proceeds)),
       el('small', { class: d.pnl < 0 ? 'neg' : d.pnl > 0 ? 'pos' : '' }, fmtSigned(d.pnl)));
   }
-  return el('button', { class: 'tx', type: 'button', onclick: () => openInvSheet(op) },
+  return el('button', { class: 'tx' + flashCls(op.id), style: flashStyle(op.id), type: 'button', onclick: () => openInvSheet(op) },
     assetIcon(op),
     el('span', { class: 'tx-main' }, el('div', { class: 'tx-title' }, title), el('div', { class: 'tx-note' }, sub)),
     right
@@ -1659,10 +1696,7 @@ function renderList() {
   const box = $('#txList');
   if (!list.length) {
     box.replaceChildren(
-      el('div', { class: 'empty' },
-        el('div', { class: 'big' }, '🧾'),
-        el('div', {}, 'No hay movimientos este mes.'),
-        el('div', {}, 'Pulsa + para añadir el primero.'))
+      emptyState(['sleep'], null, `Nada en ${monthName(view.month).toLowerCase()}`, 'Pulsa + para añadir el primer movimiento.')
     );
     return;
   }
@@ -1697,8 +1731,8 @@ function miniTxRow(t) {
   const signed = t.type === 'expense' ? -t.amount : t.amount;
   const linked = t.investmentId && invById(t.investmentId);
   return el('button', {
-    class: 'mini-tx' + (t.sharedId && isLive(sharedById(t.sharedId)) ? ' shared' : ''),
-    type: 'button',
+    class: 'mini-tx' + (t.sharedId && isLive(sharedById(t.sharedId)) ? ' shared' : '') + (t.sharedId && waitOf(sharedById(t.sharedId)) ? ' waiting' : '') + flashCls(t.id), style: flashStyle(t.id),
+    type: 'button', 'data-id': t.id,
     onclick: () => (linked ? openInvSheet(linked) : openSheet(t)),
   },
     el('div', { class: 'mini-top' },
@@ -1756,7 +1790,7 @@ function deltaEl(value, avg, higherIsBad, nMonths) {
 
 /** Desglose por categoría del mes, con la media de cada categoría marcada en la barra. */
 function categoryBreakdown(list, type, avgs, opts = {}) {
-  const { period = 'este mes', legend = 'Marca = media mensual de la categoría', compare = true, perMonth = 0 } = opts;
+  const { period = 'este mes', legend = 'Marca = media mensual de la categoría', compare = true, perMonth = 0, onPick } = opts;
   const higherIsBad = type === 'expense';
   const total = totals(list)[type];
   const byCat = new Map();
@@ -1774,7 +1808,8 @@ function categoryBreakdown(list, type, avgs, opts = {}) {
   const scale = Math.max(1, ...rows.map((r) => Math.max(r.amount, r.avg)));
   const nodes = rows.map((r) => {
     const cat = catById(r.id);
-    return el('div', { class: 'cat-row' },
+    const pick = onPick && r.amount > 0;
+    return el(pick ? 'button' : 'div', { class: 'cat-row', type: pick ? 'button' : null, 'data-cat': pick ? r.id : null, onclick: pick ? () => onPick(r.id) : null },
       el('span', { class: 'cat-icon', style: `background:${cat.color}26` }, cat.icon),
       el('div', { class: 'info' },
         el('div', { class: 'line' }, el('span', {}, cat.name), el('span', {}, fmt(r.amount))),
@@ -1791,6 +1826,94 @@ function categoryBreakdown(list, type, avgs, opts = {}) {
   });
   if (avgs.n) nodes.push(el('div', { class: 'legend-inline' }, el('i'), legend));
   return nodes;
+}
+
+const DONUT_MAX = 6; // con más trozos no se distinguen: los pequeños van juntos en «Resto»
+const REST = '_resto';
+let donutParts = [];
+
+/** Anillo de Mes: en qué se han ido los gastos. Al tocar un trozo se ven sus movimientos. */
+function renderDonut(ym, expenses) {
+  const byCat = new Map();
+  for (const t of expenses) byCat.set(t.category, (byCat.get(t.category) || 0) + t.amount);
+  const cats = [...byCat].filter(([, amount]) => amount > 0).sort((a, b) => b[1] - a[1]);
+  $('#donutCard').hidden = !cats.length;
+  const part = ([id, amount]) => { const c = catById(id); return { id, ids: [id], amount, name: c.name, icon: c.icon, color: c.color }; };
+  donutParts = cats.length > DONUT_MAX + 1 ? cats.slice(0, DONUT_MAX).map(part) : cats.map(part);
+  const rest = cats.slice(donutParts.length);
+  if (rest.length) {
+    donutParts.push({ id: REST, ids: rest.map(([id]) => id), amount: rest.reduce((a, [, v]) => a + v, 0), name: 'Resto', icon: '···', color: 'var(--muted)' });
+  }
+  const total = donutParts.reduce((a, p) => a + p.amount, 0);
+  // Rayas repartidas según el gasto; cada categoría tiene al menos una. Las que sobran van a los restos mayores
+  const TICKS = 72;
+  const exact = donutParts.map((p) => (p.amount / total) * TICKS);
+  const ticks = exact.map((x) => Math.max(1, Math.floor(x)));
+  let left = TICKS - ticks.reduce((a, n) => a + n, 0);
+  while (left !== 0) {
+    const step = Math.sign(left);
+    let best = -1;
+    exact.forEach((x, k) => {
+      if (step < 0 && ticks[k] < 2) return;
+      if (best < 0 || step * (x - ticks[k]) > step * (exact[best] - ticks[best])) best = k;
+    });
+    ticks[best] += step;
+    left -= step;
+  }
+  const ring = svg('svg', { viewBox: '0 0 200 200', class: 'donut', 'aria-hidden': 'true' });
+  const point = (r, k) => { const a = (k / TICKS) * 2 * Math.PI - Math.PI / 2; return `${(100 + r * Math.cos(a)).toFixed(2)} ${(100 + r * Math.sin(a)).toFixed(2)}`; };
+  let at = 0;
+  donutParts.forEach((p, n) => {
+    const slice = svg('g', { class: 'slice', 'data-cat': p.id, style: `stroke:${p.color}` });
+    // Zona de toque continua: entre raya y raya también se acierta
+    const C = 2 * Math.PI * 86;
+    slice.append(svg('circle', { cx: 100, cy: 100, r: 86, class: 'hit', 'stroke-dasharray': `${(ticks[n] / TICKS) * C} ${C}`, transform: `rotate(${(at / TICKS) * 360 - 90} 100 100)` }));
+    for (let k = at; k < at + ticks[n]; k++) slice.append(svg('path', { d: `M${point(76, k + 0.5)}L${point(97, k + 0.5)}`, style: `--k:${k}` }));
+    slice.addEventListener('click', () => pickCat(isPicked(p.id) ? null : p.id));
+    ring.append(slice);
+    at += ticks[n];
+  });
+  $('#donutBox').replaceChildren(
+    el('div', { class: 'donut-ring' }, ring, el('div', { class: 'donut-mid', id: 'donutMid' })),
+    el('div', { class: 'donut-legend' }, donutParts.map((p) =>
+      el('button', { type: 'button', 'data-cat': p.id, style: `--c:${p.color}`, onclick: () => pickCat(isPicked(p.id) ? null : p.id) },
+        el('i', { 'aria-hidden': 'true' }, p.icon), el('span', {}, p.name), el('b', {}, pctStr(p.amount / total))))));
+}
+
+const isPicked = (id) => !!view.statCat && view.statCat.ym === view.month && view.statCat.id === id;
+
+/** Elige una categoría del anillo (null = ninguna) y enseña sus movimientos debajo. */
+function pickCat(id, fromList) {
+  if (fromList && isPicked(id)) id = null;
+  // Una categoría pequeña no tiene trozo propio: se marca «Resto», pero se enseñan solo sus movimientos
+  const cat = id && id !== REST ? catById(id) : null;
+  const slice = donutParts.find((p) => p.id === id) || donutParts.find((p) => p.ids.includes(id));
+  if (!slice) id = null;
+  view.statCat = id ? { ym: view.month, id } : null;
+  $$('#donutBox [data-cat]').forEach((s) => {
+    s.classList.toggle('on', !!id && s.dataset.cat === slice.id);
+    s.classList.toggle('off', !!id && s.dataset.cat !== slice.id);
+  });
+  $$('#catBreakdown .cat-row').forEach((r) => r.classList.toggle('on', !!id && r.dataset.cat === id));
+  const ids = !id ? [] : id === REST ? slice.ids : [id];
+  const total = donutParts.reduce((a, p) => a + p.amount, 0);
+  const list = txOfMonth(view.month).filter((t) => t.type === 'expense' && ids.includes(t.category))
+    .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt);
+  const amount = id ? list.reduce((a, t) => a + t.amount, 0) : total;
+  $('#donutMid').replaceChildren(
+    el('small', {}, id ? (cat ? cat.name : slice.name) : 'Gastado'),
+    el('strong', {}, fmt(amount)),
+    el('small', {}, id ? pctStr(amount / total) : 'este mes'));
+  $('#donutList').replaceChildren(...list.map((t) => {
+    const c = catById(t.category);
+    return el('button', { class: 'top-row', type: 'button', onclick: () => openSheet(t) },
+      el('span', { class: 'cat-icon', style: `background:${c.color}26` }, c.icon),
+      el('span', { class: 'tx-main' },
+        el('div', { class: 'tx-title' }, t.note || c.name),
+        el('div', { class: 'tx-note' }, id === REST ? `${c.name} · ${dayLabel(t.date)}` : dayLabel(t.date))),
+      el('span', { class: 'tx-amount' }, fmt(t.amount)));
+  }));
+  if (fromList && id) $('#donutCard').scrollIntoView({ block: 'center', behavior: motionOk() ? 'smooth' : 'auto' });
 }
 
 function renderStats() {
@@ -1840,7 +1963,9 @@ function renderStats() {
     compareRow('Balance', balance, avgs.income - avgs.expense, false, balance < 0 ? 'neg' : '')
   );
 
-  $('#catBreakdown').replaceChildren(...categoryBreakdown(list, 'expense', avgs));
+  renderDonut(ym, expenses);
+  $('#catBreakdown').replaceChildren(...categoryBreakdown(list, 'expense', avgs, { onPick: (id) => pickCat(id, true) }));
+  pickCat(view.statCat && view.statCat.ym === ym ? view.statCat.id : null);
   renderStatsInvest(ym);
   $('#incomeBreakdown').replaceChildren(...categoryBreakdown(list, 'income', avgs));
 
@@ -2089,7 +2214,7 @@ function renderGlobal() {
         el('tr', { class: d.y === thisYear ? 'current' : '' },
           el('td', {}, el('button', {
             type: 'button', class: 'year-link', 'aria-label': `Ver el resumen de ${d.y}`,
-            onclick: () => { view.month = d.y + view.month.slice(4); view.yearMode = 'year'; render(); window.scrollTo(0, 0); },
+            onclick: () => { view.month = d.y + view.month.slice(4); view.yearMode = 'year'; playEnter(-1); render(); window.scrollTo(0, 0); },
           }, `${d.y} ›`)),
           amounts(d)))),
       el('tfoot', {}, el('tr', {}, el('td', {}, 'Total'), amounts({ income, expense, balance }))))
@@ -2274,12 +2399,12 @@ function renderSettings() {
     budgetInput.value = state.settings.budget ? centsToInput(state.settings.budget) : '';
   }
   $('#currencySelect').value = state.settings.currency;
-  $('#lockBtn').textContent = cloudMode() ? 'Bloquear la app' : 'Cerrar sesión y cambiar de perfil';
+  $('#lockBtn .set-text').textContent = cloudMode() ? 'Bloquear la app' : 'Cerrar sesión y cambiar de perfil';
   renderSyncStatus();
   $('#dataNote').textContent = (cloudMode()
     ? 'Tus datos se guardan en este dispositivo y en tu cuenta de la nube.'
     : 'Los datos se guardan solo en este dispositivo.') +
-    ' Haz copias de seguridad de vez en cuando (por ejemplo, guárdalas en iCloud Drive desde el menú Compartir).';
+    (profile ? ` Las copias y el borrado son solo del perfil de ${profile.name}.` : '');
   if (profile) {
     $('#profileCurrent').replaceChildren(avatar(profile), el('span', { class: 'profile-main' },
       el('span', { class: 'tx-title' }, profile.name), el('span', { class: 'tx-note' }, 'Perfil activo')));
@@ -2314,7 +2439,7 @@ function ruleRow(r) {
     ? `Próximo: ${compactDay(ruleNextDate(r))}`
     : 'Pausado';
   return el('button', {
-    class: 'tx' + (r.active ? '' : ' paused'),
+    class: 'tx' + (r.active ? '' : ' paused') + flashCls(r.id), style: flashStyle(r.id),
     type: 'button',
     onclick: () => openRuleSheet(r),
   },
@@ -2339,10 +2464,7 @@ function renderFixed() {
   const box = $('#fixedLists');
   if (!state.recurring.length) {
     box.replaceChildren(
-      el('div', { class: 'empty' },
-        el('div', { class: 'big' }, '🔁'),
-        el('div', {}, 'Aún no tienes fijos.'),
-        el('div', {}, 'Pulsa +, añade tu nómina, el alquiler, una suscripción o una inversión y activa «Repetir cada mes». Se apuntarán solos cada mes.'))
+      emptyState(['me'], 'repeat', 'Aún no tienes fijos', 'Pulsa + y activa «Repetir» en tu nómina, el alquiler o una suscripción. Se apuntarán solos cada mes.')
     );
     return;
   }
@@ -3453,6 +3575,7 @@ const UNDO_MS = 7000;
 let undoTimer = null;
 function hideUndo() {
   clearTimeout(undoTimer);
+  ghostOut($('#undoToast'), 200);
   $('#undoToast').hidden = true;
   $('#undoToast').replaceChildren();
 }
@@ -3464,9 +3587,7 @@ function removeWithUndo(message, removed) {
     state[name] = state[name].filter((x) => !ids.has(x.id));
   }
   save();
-  clearTimeout(undoTimer);
-  const undo = () => {
-    hideUndo();
+  showUndo(message, () => {
     if (profile !== owner) return;
     for (const [name, items] of Object.entries(removed)) {
       const have = new Set(state[name].map((x) => x.id));
@@ -3474,8 +3595,13 @@ function removeWithUndo(message, removed) {
     }
     save();
     render();
-  };
-  $('#undoToast').replaceChildren(el('span', {}, message), el('button', { type: 'button', onclick: undo }, 'Deshacer'));
+  });
+}
+
+/** Aviso de unos segundos con el botón «Deshacer». */
+function showUndo(message, undo) {
+  clearTimeout(undoTimer);
+  $('#undoToast').replaceChildren(el('span', {}, message), el('button', { type: 'button', onclick: () => { hideUndo(); undo(); } }, 'Deshacer'));
   $('#undoToast').hidden = false;
   undoTimer = setTimeout(hideUndo, UNDO_MS);
 }
@@ -3610,6 +3736,7 @@ function openRuleSheet(rule = null) {
 }
 
 function closeSheet() {
+  ghostOut($('#backdrop'));
   $('#backdrop').hidden = true;
   unlockScroll();
   document.activeElement && document.activeElement.blur();
@@ -3660,6 +3787,7 @@ async function saveForm() {
     if (!ok) return;
     closeSheet();
     render();
+    showFlashed();
     return;
   }
   const date = $('#dateInput').value;
@@ -3675,6 +3803,7 @@ async function saveForm() {
     if (view.editingId) {
       const t = state.transactions.find((x) => x.id === view.editingId);
       if (t) Object.assign(t, data);
+      flash(view.editingId);
     } else {
       const tx = { id: uid(), createdAt: Date.now(), ...data };
       if (data.type === 'expense' && $('#shareToggle').checked) {
@@ -3688,12 +3817,15 @@ async function saveForm() {
         saveShared();
       }
       state.transactions.push(tx);
+      flash(tx.id, tx.sharedId);
     }
   }
   save();
   view.month = date.slice(0, 7); // muestra el mes de lo que se acaba de guardar
+  if (view.formType === 'investment') view.invOpen = true; // las inversiones del mes van plegadas
   closeSheet();
   render();
+  showFlashed();
 }
 
 function saveBuy(date, note) {
@@ -3705,6 +3837,7 @@ function saveBuy(date, note) {
     if (!(amount > 0)) return showFormError('Introduce el importe aportado.'), false;
     const b = invById(view.editingInvId);
     const pick = currentPick();
+    if (b) flash(b.id);
     if (b) Object.assign(b, { asset: view.invAsset, name, qty: 1, price: amount, date, note,
       symbol: (pick.symbol || '').toUpperCase().slice(0, 20), logo: pick.logo || '' });
     return true;
@@ -3728,9 +3861,12 @@ function saveBuy(date, note) {
       const r = b.pending && b.recurringId && ruleById(b.recurringId);
       if (r) r.price = price;
       Object.assign(b, data);
+      flash(b.id);
     }
   } else {
-    state.investments.push({ id: uid(), createdAt: Date.now(), ...data });
+    const id = uid();
+    state.investments.push({ id, createdAt: Date.now(), ...data });
+    flash(id);
   }
   return true;
 }
@@ -3773,6 +3909,7 @@ function saveSell(date, note) {
     op.incomeId = income.id;
   }
   state.investments.push(op);
+  flash(op.id, op.incomeId);
   return true;
 }
 
@@ -3808,6 +3945,7 @@ function saveRule(note) {
     const r = ruleById(view.editingRuleId);
     if (!r) return true;
     const wasActive = r.active;
+    flash(r.id);
     Object.assign(r, data, { active: $('#ruleActive').checked });
     if (r.active && !wasActive) {
       // Al reanudar no se crean los meses que estuvo pausado
@@ -3818,11 +3956,51 @@ function saveRule(note) {
   } else {
     const r = { id: uid(), createdAt: Date.now(), active: true, lastMonth: '', ...data };
     state.recurring.push(r);
+    flash(r.id, `fijo-${r.id}-${todayStr().slice(0, 7)}`); // el fijo y, si ya toca, lo de este mes
     syncRuleShare(r, view.sharePct);
   }
   save(); // el fijo, antes de lo que se apunte solo por él
   applyRecurring();
   return true;
+}
+
+/** Borra un gasto compartido para los dos. Se pregunta siempre: al otro le llega el aviso y no se puede deshacer. */
+async function deleteSharedTx(t) {
+  if (!await appConfirm(`Se eliminará también para ${partnerOf().name}.`,
+    { title: '¿Eliminar este gasto compartido?', ok: 'Eliminar', danger: true })) return false;
+  await withSharedGuard(() => {
+    cancelShared(sharedById(t.sharedId));
+    state.transactions = state.transactions.filter((x) => x.id !== t.id);
+    save();
+  });
+  return true;
+}
+
+function removeInvOp(op) {
+  removeWithUndo(op.op === 'sell' ? 'Venta eliminada' : op.amountOnly ? 'Aportación eliminada' : 'Compra eliminada', {
+    investments: state.investments.filter((o) => o.id === op.id),
+    transactions: state.transactions.filter((t) => t.investmentId === op.id),
+  });
+}
+
+/** Borrar deslizando en Movimientos: sin preguntar, porque se puede deshacer (salvo los compartidos). */
+async function deleteBySwipe(id, leave) {
+  const owner = profile;
+  const find = () => profile === owner && state.transactions.find((x) => x.id === id);
+  let t = find();
+  if (!t) return;
+  if (isLive(t.sharedId && sharedById(t.sharedId))) {
+    await deleteSharedTx(t);
+    if (profile === owner) render();
+    return;
+  }
+  await leave(); // la fila sale de la pantalla
+  t = find();    // mientras tanto se ha podido bloquear la app o borrar desde otro móvil
+  if (!t) return;
+  const op = t.investmentId && invById(t.investmentId);
+  if (op) removeInvOp(op);
+  else removeWithUndo('Movimiento eliminado', { transactions: [t] });
+  render();
 }
 
 async function deleteCurrent() {
@@ -3859,27 +4037,15 @@ async function deleteCurrent() {
       ? appConfirm('También se borrará su beneficio o pérdida de Ingresos.', { title: '¿Eliminar esta venta?', ok: 'Eliminar', danger: true })
       : appConfirm('', { title: op.amountOnly ? '¿Eliminar esta aportación?' : '¿Eliminar esta compra?', ok: 'Eliminar', danger: true });
     if (!await ask) return;
-    removeWithUndo(op.op === 'sell' ? 'Venta eliminada' : op.amountOnly ? 'Aportación eliminada' : 'Compra eliminada', {
-      investments: state.investments.filter((o) => o.id === op.id),
-      transactions: state.transactions.filter((t) => t.investmentId === op.id),
-    });
+    removeInvOp(op);
   } else if (view.editingId) {
     const t = state.transactions.find((x) => x.id === view.editingId);
-    const si = t && t.sharedId && sharedById(t.sharedId);
-    if (isLive(si)) {
-      if (!await appConfirm(`Se eliminará también para ${partnerOf().name}.`,
-        { title: '¿Eliminar este gasto compartido?', ok: 'Eliminar', danger: true })) return;
-      const id = view.editingId;
-      await withSharedGuard(() => {
-        cancelShared(si);
-        state.transactions = state.transactions.filter((x) => x.id !== id);
-        save();
-      });
-      closeSheet();
-      render();
-      return;
-    } else if (!await appConfirm('', { title: '¿Eliminar este movimiento?', ok: 'Eliminar', danger: true })) return;
-    removeWithUndo('Movimiento eliminado', { transactions: state.transactions.filter((x) => x.id === view.editingId) });
+    if (t && isLive(t.sharedId && sharedById(t.sharedId))) {
+      if (!await deleteSharedTx(t)) return;
+    } else {
+      if (!await appConfirm('', { title: '¿Eliminar este movimiento?', ok: 'Eliminar', danger: true })) return;
+      removeWithUndo('Movimiento eliminado', { transactions: state.transactions.filter((x) => x.id === view.editingId) });
+    }
   } else {
     return;
   }
@@ -4069,6 +4235,7 @@ function openSearch() {
   $('#searchBackdrop .sheet').scrollTop = 0;
 }
 function closeSearch(reset = false) {
+  ghostOut($('#searchBackdrop'));
   $('#searchBackdrop').hidden = true;
   unlockScroll();
   if (reset) resetSearch();
@@ -4125,7 +4292,7 @@ function searchRow(t) {
   const signed = t.type === 'expense' ? -t.amount : t.amount;
   const linked = t.investmentId && invById(t.investmentId);
   const day = strToDate(t.date).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' }).replace('.', '');
-  return el('button', { class: 'tx' + (t.sharedId && isLive(sharedById(t.sharedId)) ? ' shared' : ''), type: 'button', onclick: () => (linked ? openInvSheet(linked) : openSheet(t)) },
+  return el('button', { class: 'tx' + (t.sharedId && isLive(sharedById(t.sharedId)) ? ' shared' : '') + flashCls(t.id), style: flashStyle(t.id), type: 'button', onclick: () => (linked ? openInvSheet(linked) : openSheet(t)) },
     el('span', { class: 'cat-icon', style: `background:${cat.color}26` }, cat.icon),
     el('span', { class: 'tx-main' },
       el('div', { class: 'tx-title' }, t.note || cat.name),
@@ -4146,8 +4313,7 @@ function renderSearch() {
       kpi('Ingresos', fmt(income), income > 0 ? 'pos' : income < 0 ? 'neg' : '')));
 
   if (!list.length) {
-    $('#searchList').replaceChildren(el('div', { class: 'empty' },
-      el('div', { class: 'big' }, '🔍'), el('div', {}, 'No hay movimientos con esa búsqueda.')));
+    $('#searchList').replaceChildren(emptyState(['me'], 'search', 'No encuentro nada', 'Prueba con otra palabra o quita algún filtro.'));
     return;
   }
   // El total de cada mes se calcula con todos los resultados, aunque no se pinten todos
@@ -4258,13 +4424,14 @@ async function checkUpdate() {
 async function updateNow() {
   if (!('serviceWorker' in navigator)) return;
   const btn = $('#updateBtn');
+  const text = btn.querySelector('.set-text');
   btn.disabled = true;
-  btn.textContent = 'Buscando…';
+  text.textContent = 'Buscando…';
   try {
     const reg = await checkUpdate();
     const next = reg && (reg.installing || reg.waiting);
     if (next) {
-      btn.textContent = 'Descargando…';
+      text.textContent = 'Descargando…';
       await new Promise((ok, fail) => {
         const look = () => {
           if (next.state === 'activated') ok();
@@ -4282,7 +4449,7 @@ async function updateNow() {
     appAlert('No se ha podido buscar la actualización. Comprueba que tienes internet e inténtalo de nuevo.', 'Sin actualizar');
   }
   btn.disabled = false;
-  btn.textContent = 'Buscar actualizaciones';
+  text.textContent = 'Buscar actualizaciones';
 }
 
 /* ---------- Apariencia: automática (la del sistema), clara u oscura ---------- */
@@ -4315,12 +4482,22 @@ function blockZoom() {
 /* ---------- Eventos ---------- */
 function bindEvents() {
   blockZoom();
-  $('#prevYear').addEventListener('click', () => { view.month = shiftMonth(view.month, -12); render(); });
+  $$('.segmented').forEach(slidingThumb);
+  $('.search-open span').replaceChildren(lineIcon('search'));
+  swipeToDelete($('#txList'), '.mini-tx', deleteBySwipe);
+  dragToClose($('#backdrop'), closeSheet);
+  dragToClose($('#notifBackdrop'), () => closeNotifs());
+  dragToClose($('#searchBackdrop'), () => closeSearch());
+  $('#prevYear').addEventListener('click', () => goMonth(shiftMonth(view.month, -12)));
   $$('#yearSeg button').forEach((b) =>
-    b.addEventListener('click', () => { view.yearMode = b.dataset.mode; render(); }));
-  $('#nextYear').addEventListener('click', () => { view.month = shiftMonth(view.month, 12); render(); });
+    b.addEventListener('click', () => {
+      if (view.yearMode !== b.dataset.mode) playEnter(b.dataset.mode === 'global' ? 1 : -1);
+      view.yearMode = b.dataset.mode;
+      render();
+    }));
+  $('#nextYear').addEventListener('click', () => goMonth(shiftMonth(view.month, 12)));
   $$('.tab-btn').forEach((b) =>
-    b.addEventListener('click', () => { view.tab = b.dataset.tab; render(); window.scrollTo(0, 0); })
+    b.addEventListener('click', () => goTab(b.dataset.tab))
   );
 
   $('#fab').addEventListener('click', () => {
