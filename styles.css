@@ -1528,3 +1528,24 @@ body.locked { overflow: hidden; }
 }
 .undo-toast[hidden] { display: none; }
 .undo-toast button { min-height: 44px; padding: 0 12px; color: #8ac3ee; font-size: 15px; font-weight: 700; }
+
+/* Porcentaje de cada uno en un gasto compartido (en el sitio del teclado numérico) */
+#splitPanel { justify-content: space-between; }
+.split-who { display: flex; justify-content: space-between; }
+.split-who > div { display: grid; grid-template-columns: auto auto; column-gap: 8px; align-items: baseline; font-size: 15px; }
+.split-who > div:last-child { text-align: right; }
+.split-who strong { font-size: 22px; font-variant-numeric: tabular-nums; }
+.split-who small { grid-column: 1 / -1; min-height: 1.3em; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.split-slide { display: flex; align-items: center; gap: 10px; }
+.split-slide input { flex: 1; min-width: 0; height: 32px; margin: 0; accent-color: var(--accent); touch-action: none; }
+.split-step { flex: none; width: 44px; height: 40px; border-radius: 12px; background: var(--card); font-size: 22px; color: var(--accent); }
+.split-presets { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+.split-presets button { height: 40px; border-radius: 10px; background: var(--card); color: var(--text); font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.split-presets button.active { background: var(--accent); color: var(--on-accent); }
+@media (max-height: 700px) { .split-step, .split-presets button { height: 32px; } .split-slide input { height: 26px; } .split-who strong { font-size: 19px; } }
+#quickRow.tight { gap: 4px; }
+#quickRow.tight .quick-chip { padding-left: 3px; padding-right: 3px; font-size: 11.5px; letter-spacing: -0.2px; }
+
+/* Sin zoom: ni pellizcando ni con doble toque (desplazarse sigue igual) */
+html, body { touch-action: pan-x pan-y; }
+@media (max-width: 359px) { #pageTitle, .topbar.title-only h1 { font-size: 23px; } } /* "Compartidos" en los iPhone más estrechos */

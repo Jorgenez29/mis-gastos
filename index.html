@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <title>Mis Gastos</title>
 
   <!-- iOS: comportamiento de app al añadirla a la pantalla de inicio -->
@@ -343,6 +343,7 @@
           <button type="button" class="quick-chip" id="quickDay" hidden></button>
           <button type="button" class="quick-chip" id="quickStart" hidden></button>
           <button type="button" class="quick-chip" id="quickShare">👥 Compartir</button>
+          <button type="button" class="quick-chip" id="quickSplit" hidden></button>
           <button type="button" class="quick-chip" id="quickRepeat">🔁 Repetir</button>
           <button type="button" class="quick-chip" id="quickActive" hidden></button>
         </div>
@@ -465,7 +466,24 @@
       <!-- Teclado propio para el importe: siempre a la vista, sin el de iOS -->
       <div class="numpad" id="numpad" hidden>
         <div class="numpad-keys" id="numpadKeys"></div>
-        <div id="numpadPick"></div>
+        <div id="numpadPick">
+          <!-- Reparto de un gasto compartido (por defecto, a medias) -->
+          <div id="splitPanel" hidden>
+            <div class="split-who"><div id="splitMine"></div><div id="splitOther"></div></div>
+            <div class="split-slide">
+              <button type="button" class="split-step" id="splitMinus" aria-label="Un 1 % menos para ti">−</button>
+              <input type="range" id="splitRange" min="1" max="99" step="1" value="50" aria-label="Tu porcentaje">
+              <button type="button" class="split-step" id="splitPlus" aria-label="Un 1 % más para ti">+</button>
+            </div>
+            <div class="split-presets" id="splitPresets">
+              <button type="button" data-pct="30">30/70</button>
+              <button type="button" data-pct="40">40/60</button>
+              <button type="button" data-pct="50">50/50</button>
+              <button type="button" data-pct="60">60/40</button>
+              <button type="button" data-pct="70">70/30</button>
+            </div>
+          </div>
+        </div>
         <button type="submit" class="numpad-save" id="numpadSave">Guardar</button>
       </div>
     </form>

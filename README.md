@@ -15,7 +15,7 @@ App web instalable para registrar gastos e ingresos. Funciona sin conexión y gu
 - Buscador de acciones, ETFs y criptos con desplegable y logos (ver abajo)
 - Fijos (pestaña ↻): gastos, ingresos e inversiones que se apuntan solos cada mes (ver abajo)
 - Dos perfiles, Jorge y Ana, cada uno con sus propios datos (ver abajo)
-- Gastos compartidos a medias entre Jorge y Ana, con notificaciones y balance de deudas (ver abajo)
+- Gastos compartidos (a medias o con otro porcentaje) entre Jorge y Ana, con notificaciones y balance de deudas (ver abajo)
 - Exportar a Excel (CSV) y copia de seguridad / restauración (JSON)
 
 ## Buscador de inversiones y logos
@@ -55,12 +55,13 @@ App web instalable para registrar gastos e ingresos. Funciona sin conexión y gu
 - Para añadir otro perfil, agrega una entrada en `PROFILES` (app.js) y su color en styles.css.
 
 ## Gastos compartidos
-- Al añadir un gasto (o un fijo de gasto) se puede activar **Compartir con Ana/Jorge**: se divide a medias
-  (el céntimo impar lo pone quien paga). Al que paga se le apunta su mitad al momento.
+- Al añadir un gasto (o un fijo de gasto) se puede activar **Compartir con Ana/Jorge**: se divide a medias, o con el
+  porcentaje que se elija en el botón «50/50 %»
+  (el céntimo impar lo pone quien paga). Al que paga se le apunta su parte al momento.
 - El otro perfil recibe una notificación (🔔 arriba; se abre sola al entrar si hay algo por responder):
-  - **Aceptar**: se le apunta su mitad en el mes del gasto.
+  - **Aceptar**: se le apunta su parte en el mes del gasto.
   - **Rechazar**: no se le apunta nada y a quien pagó se le apunta el gasto entero.
-- Fijos compartidos: se aceptan una vez; después, cada mes se apunta la mitad a cada uno automáticamente.
+- Fijos compartidos: se aceptan una vez; después, cada mes se apunta su parte a cada uno automáticamente.
 - Pestaña **Compartidos**: saldo (quién debe a quién), registrar pagos para saldar cuentas, pendientes,
   fijos compartidos e historial por mes. Tocar un gasto o un fijo lo abre para modificarlo.
 - Modificar: al tocar un gasto compartido (en Compartidos o en Movimientos) se puede cambiar importe, categoría,

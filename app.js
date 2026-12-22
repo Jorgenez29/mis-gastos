@@ -6,7 +6,7 @@
  * Importes en céntimos (enteros) para evitar errores de redondeo.
  * ========================================================= */
 
-const APP_VERSION = '33'; // el mismo número que CACHE en sw.js
+const APP_VERSION = '34'; // el mismo número que CACHE en sw.js
 const STORAGE_KEY = 'gastos-app-v1';
 
 /* Perfiles: cada uno con sus propios datos. Jorge conserva la clave original (los datos ya existentes). */
@@ -613,14 +613,14 @@ function createOccurrence(r, date) {
       id, type: r.kind, amount: r.amount, category: r.category, date, note: r.note,
       createdAt: Date.now(), recurringId: r.id,
     };
-    // Fijo compartido: se apunta mi mitad y la otra mitad le llega al otro perfil
+    // Fijo compartido: se apunta mi parte y la otra le llega al otro perfil
     const rs = r.kind === 'expense' && r.shared && r.shareId && sharedById(r.shareId);
     if (isLive(rs) && !sharedById(id)) {
       // Se usa lo acordado con el otro (si hay un cambio sin aceptar, sigue lo anterior)
-      const { mine, partner } = splitHalf(rs.total);
+      const partner = rs.partnerAmount, mine = rs.total - partner;
       Object.assign(tx, { amount: mine, category: rs.category, note: rs.note || '' });
       const item = newSharedItem({
-        id, kind: 'expense', total: rs.total, partnerAmount: partner, category: rs.category, date,
+        id, kind: 'expense', total: rs.total, partnerAmount: partner, partnerPct: pctOf(rs), category: rs.category, date,
         note: rs.note || '', ruleShareId: rs.id, fromTxId: tx.id, status: rs.status,
       });
       if (rs.status === 'accepted') setEvent(item, 'auto'); // ya aceptado: se le avisa de que se ha apuntado
@@ -843,7 +843,7 @@ async function changePin(ev) {
  * Gastos compartidos entre los dos perfiles
  * Se guardan aparte (gastos-shared) porque los ven los dos; los datos privados
  * de cada perfil solo se tocan cuando ese perfil está dentro.
- *  - expense: gasto dividido a medias. from = quien lo pagó y lo creó.
+ *  - expense: gasto dividido (a medias, salvo que partnerPct diga otra cosa). from = quien lo pagó y lo creó.
  *  - rule:    propuesta de compartir un fijo cada mes.
  *  - settle:  pago para saldar cuentas (from paga a to).
  * Estados: pending → accepted | rejected; cualquiera de los dos puede cancelarlo.
@@ -856,8 +856,24 @@ const partnerOf = (p = profile) => PROFILES.find((x) => x.id !== p.id);
 const profName = (id) => (PROFILES.find((p) => p.id === id) || { name: id }).name;
 const sharedById = (id) => shared.items.find((i) => i.id === id);
 const isLive = (i) => !!i && (i.status === 'pending' || i.status === 'accepted');
-/** A medias: si sobra un céntimo, lo pone quien paga. */
-const splitHalf = (total) => { const partner = Math.floor(total / 2); return { mine: total - partner, partner }; };
+/**
+ * Reparto de un gasto: pct es el % de quien no ha pagado (por defecto, la mitad).
+ * Los céntimos que sobren los pone quien paga.
+ */
+const HALF = 50;
+const splitBy = (total, pct = HALF) => { const partner = Math.floor((total * pct) / 100); return { mine: total - partner, partner }; };
+/** % de quien no ha pagado. Sin guardar (o si un importe viene de una versión anterior), sale de los importes. */
+function pctOf(i) {
+  const pct = Number.isInteger(i.partnerPct) ? i.partnerPct : HALF;
+  if (splitBy(i.total, pct).partner === i.partnerAmount) return pct;
+  return Math.min(99, Math.max(1, Math.round((i.partnerAmount / i.total) * 100)));
+}
+/** "tú 70 % · Ana 30 %" */
+const myPctOf = (i) => (i.from === profile.id ? 100 - pctOf(i) : pctOf(i));
+function pctText(i) {
+  const mine = myPctOf(i);
+  return `tú ${mine} % · ${partnerOf().name} ${100 - mine} %`;
+}
 
 function normalizeShared(d) {
   const ids = PROFILES.map((p) => p.id);
@@ -1001,11 +1017,11 @@ function cancelShared(item) {
 }
 
 /** Crea, actualiza o cancela la propuesta de compartir un fijo según su interruptor. */
-function syncRuleShare(r) {
+function syncRuleShare(r, pct = HALF) {
   const rs = r.shareId && sharedById(r.shareId);
   if (r.kind === 'expense' && r.shared) {
-    const { partner } = splitHalf(r.amount);
-    const fields = { total: r.amount, partnerAmount: partner, category: r.category, day: r.day, note: r.note };
+    const { partner } = splitBy(r.amount, pct);
+    const fields = { total: r.amount, partnerAmount: partner, partnerPct: pct, category: r.category, day: r.day, note: r.note };
     if (rs && rs.status === 'accepted') {
       // Ya aceptado: el cambio es una propuesta que el otro tiene que aceptar
       proposeChange(rs, fields);
@@ -1025,7 +1041,7 @@ function ruleShareLabel(r) {
   if (!rs) return '';
   const other = partnerOf().name;
   if (rs.status === 'pending') return ` · 👥⏳ ${other}`;
-  if (rs.status === 'accepted') return ` · 👥 a medias con ${other}` + (rs.proposal ? ' · ✏️ cambio pendiente' : '');
+  if (rs.status === 'accepted') return (pctOf(rs) === HALF ? ` · 👥 a medias con ${other}` : ` · 👥 ${pctText(rs)}`) + (rs.proposal ? ' · ✏️ cambio pendiente' : '');
   return '';
 }
 
@@ -1076,7 +1092,7 @@ function infoText(i) {
       : `${who} ha registrado que le has pagado ${fmt(i.total)}.`;
   }
   if (i.kind === 'rule') {
-    if (i.event === 'accepted') return `${who} ha aceptado compartir el fijo ${d}. Cada mes se le apuntará su mitad.`;
+    if (i.event === 'accepted') return `${who} ha aceptado compartir el fijo ${d}. Cada mes se le apuntará su parte.`;
     if (i.event === 'rejected') return `${who} ha rechazado compartir el fijo ${d}. Se te seguirá apuntando entero.`;
     if (i.event === 'cancelled') return `${who} ha dejado de compartir el fijo ${d}.`;
   }
@@ -1127,7 +1143,7 @@ function notifCard(i) {
             : `${cat.name} · ${shortDate(i.date)} · total ${fmt(i.total)}`)),
       el('span', { class: 'tx-amount stacked' },
         el('span', {}, fmt(i.partnerAmount) + (isRule ? '/mes' : '')),
-        el('small', { class: 'rule-status' }, 'tu parte'))),
+        el('small', { class: 'rule-status' }, pctOf(i) === HALF ? 'tu parte' : `tu parte (${pctOf(i)} %)`))),
     months ? el('p', { class: 'notif-extra' }, `Incluye ${months} mes${months === 1 ? '' : 'es'} ya apuntado${months === 1 ? '' : 's'}.`) : null,
     el('div', { class: 'notif-actions' },
       el('button', { type: 'button', class: 'btn reject', onclick: () => respond(false) }, 'Rechazar'),
@@ -1181,13 +1197,13 @@ function closeNotifs(markSeen = true) {
 
 
 /* ---------- Modificar un gasto compartido (propuesta que el otro acepta o rechaza) ---------- */
-const PROPOSAL_KEYS = ['total', 'category', 'date', 'note', 'day'];
+const PROPOSAL_KEYS = ['total', 'category', 'date', 'note', 'day', 'partnerPct'];
 
 /** Guarda una propuesta de cambio; si no cambia nada respecto a lo acordado, retira la mía. */
 function proposeChange(i, ch) {
   const me = profile.id;
   const keys = PROPOSAL_KEYS.filter((k) => k in ch);
-  const same = keys.every((k) => (ch[k] ?? '') === (i[k] ?? ''));
+  const same = keys.every((k) => (k === 'partnerPct' ? ch[k] === pctOf(i) : (ch[k] ?? '') === (i[k] ?? '')));
   if (same) {
     if (i.proposal && i.proposal.by === me) i.proposal = null;
     return false;
@@ -1234,6 +1250,7 @@ function openSharedEdit(i) {
   view.editingSharedId = i.id;
   const v = i.proposal && i.proposal.by === me ? i.proposal : i; // si ya propuse un cambio, lo sigo editando
   view.formCat = v.category;
+  view.sharePct = pctOf(v);
   $('#amountInput').value = centsToInput(v.total);
   $('#dateInput').value = v.date;
   $('#noteInput').value = v.note || '';
@@ -1242,7 +1259,7 @@ function openSharedEdit(i) {
   const payer = i.from === me ? 'tú' : profName(i.from);
   const mine = i.from === me ? i.total - i.partnerAmount : i.partnerAmount;
   $('#invInfo').textContent =
-    `Importe total del gasto (pagó ${payer}; se divide a medias, tu parte ahora es ${fmt(mine)}). ` +
+    `Importe total del gasto (pagó ${payer}; ${pctOf(i) === HALF ? 'se divide a medias' : pctText(i)}, tu parte ahora es ${fmt(mine)}). ` +
     (i.status === 'pending'
       ? `${other} aún no lo ha aceptado: verá directamente los cambios.`
       : `Si lo modificas, ${other} recibirá una notificación para aceptar o rechazar el cambio; mientras tanto se queda como está.`) +
@@ -1265,7 +1282,7 @@ function saveSharedEdit() {
   const date = $('#dateInput').value;
   if (!isDate(date)) return showFormError('Elige una fecha.'), false;
   const ch = {
-    total, partnerAmount: splitHalf(total).partner, category: view.formCat, date,
+    total, partnerAmount: splitBy(total, view.sharePct).partner, partnerPct: view.sharePct, category: view.formCat, date,
     note: $('#noteInput').value.trim().slice(0, 120),
   };
   let result = true;
@@ -1285,14 +1302,16 @@ function proposalCard(i) {
   const isRule = i.kind === 'rule';
   const cat = catById(p.category || i.category);
   const me = profile.id;
-  const myShare = (x) => (i.from === me ? x.total - splitHalf(x.total).partner : splitHalf(x.total).partner);
+  const myShare = (x) => (i.from === me ? x.total - x.partnerAmount : x.partnerAmount);
   const lines = [];
   const line = (label, a, b) => lines.push(el('div', { class: 'diff-row' },
     el('span', { class: 'diff-label' }, label), el('span', { class: 'diff-old' }, a), el('span', { 'aria-hidden': 'true' }, '→'), el('strong', {}, b)));
   if (p.total !== i.total) {
     line(isRule ? 'Importe al mes' : 'Importe', fmt(i.total), fmt(p.total));
-    line('Tu parte', fmt(myShare(i)), fmt(myShare(p)));
   }
+  const pOld = pctOf(i), pNew = pctOf(p), myPct = (x) => `${i.from === me ? 100 - x : x} %`;
+  if (pOld !== pNew) line('Tu porcentaje', myPct(pOld), myPct(pNew));
+  if (myShare(p) !== myShare(i)) line('Tu parte', fmt(myShare(i)), fmt(myShare(p)));
   if ('date' in p && p.date !== i.date) line('Fecha', shortDate(i.date), shortDate(p.date));
   if ('day' in p && p.day !== i.day) line('Día', `día ${i.day}`, `día ${p.day}`);
   if (p.category !== i.category) line('Categoría', catById(i.category).name, cat.name);
@@ -1340,13 +1359,13 @@ function sharedRow(i) {
       sub = `Paga ${payer} · día ${i.day} de cada mes${status}`;
       right = el('span', { class: 'tx-amount stacked' },
         el('span', {}, `${fmt(i.total)}/mes`),
-        el('small', { class: 'rule-status' }, `${fmt(i.partnerAmount)} cada uno`));
+        el('small', { class: 'rule-status' }, pctOf(i) === HALF ? `${fmt(i.partnerAmount)} cada uno` : `tú ${myPctOf(i)} %`));
     } else {
       sub = `Pagó ${payer} · ${compactDay(i.date)}${status}`;
       const effect = i.status === 'accepted' ? (i.from === me ? i.partnerAmount : -i.partnerAmount) : 0;
       right = el('span', { class: 'tx-amount stacked' },
         el('span', {}, fmt(i.total)),
-        el('small', { class: effect > 0 ? 'pos' : effect < 0 ? 'neg' : 'rule-status' }, effect ? fmtSigned(effect) : 'a medias'));
+        el('small', { class: effect > 0 ? 'pos' : effect < 0 ? 'neg' : 'rule-status' }, (effect ? fmtSigned(effect) : pctOf(i) === HALF ? 'a medias' : '') + (pctOf(i) === HALF ? '' : `${effect ? ' · ' : 'tú '}${myPctOf(i)} %`)));
     }
   }
   const onclick = () => {
@@ -1436,10 +1455,10 @@ function renderShared() {
     lists.push(el('div', { class: 'empty' },
       el('div', { class: 'big' }, '👥'),
       el('div', {}, 'Aún no hay gastos compartidos.'),
-      el('div', {}, `Al añadir un gasto, activa «Compartir con ${other.name}» y se dividirá a medias.`)));
+      el('div', {}, `Al añadir un gasto, activa «Compartir con ${other.name}» y se dividirá a medias (o con el porcentaje que elijas).`)));
   }
   lists.push(el('p', { class: 'footnote' },
-    `Los gastos compartidos se dividen a medias y a cada uno se le apunta su mitad en Movimientos (a ${other.name}, cuando lo acepta). ` +
+    `Los gastos compartidos se dividen a medias, salvo que elijas otro porcentaje, y a cada uno se le apunta su parte en Movimientos (a ${other.name}, cuando lo acepta). ` +
     'Toca un gasto para eliminarlo o un fijo para dejar de compartirlo. Los pagos para saldar cuentas no cuentan como gasto ni como ingreso.'));
   $('#sharedLists').replaceChildren(...lists);
 }
@@ -2593,7 +2612,12 @@ function updateQuickUI() {
   const picks = $('#numpadPick'), dayPanel = $('#dayPanel'), startPanel = $('#startPanel');
   if (quick && dayPanel.parentNode !== picks) picks.append(dayPanel, startPanel);
   else if (!quick && dayPanel.parentNode === picks) { $('#repeatDayRow').after(dayPanel); $('#repeatStartRow').after(startPanel); }
-  $('#numpadKeys').hidden = quick && isRuleForm() && !!openPicker;
+  const canSplit = quick && isSharing();
+  if (openPicker === 'split' && !canSplit) openPicker = null;
+  $('#numpadKeys').hidden = quick && (openPicker === 'split' || (isRuleForm() && !!openPicker));
+  $('#quickSplit').hidden = !canSplit;
+  $('#splitPanel').hidden = openPicker !== 'split';
+  renderSplit();
   $('#quickRow').hidden = !quick;
   const amount = $('#amountInput');
   amount.inputMode = quick ? 'none' : 'decimal'; // con teclado propio no hace falta el de iOS
@@ -2684,18 +2708,57 @@ function isRuleForm() {
   return !(view.formType === 'investment' && view.invOp === 'sell');
 }
 
+/** ¿Lo que se está rellenando es (o va a ser) compartido? */
+const isSharing = () => !!view.editingSharedId || (!$('#shareCard').hidden && $('#shareToggle').checked);
+/** ¿Pagó yo? En un gasto nuevo, siempre. */
+function iPaidForm() {
+  const item = view.editingSharedId && sharedById(view.editingSharedId);
+  return !item || item.from === profile.id;
+}
+/** Mi % en el formulario (view.sharePct es el de quien no ha pagado). */
+const myFormPct = () => (iPaidForm() ? 100 - view.sharePct : view.sharePct);
+
+/** Botón y panel del porcentaje. Solo cambia valores: el deslizador no se vuelve a crear mientras se arrastra. */
+function renderSplit() {
+  if (!profile) return;
+  const mine = myFormPct(), other = partnerOf();
+  const chip = $('#quickSplit');
+  chip.textContent = `${mine}/${100 - mine}${isRuleForm() ? '' : ' %'}`;
+  chip.setAttribute('aria-label', `Reparto: tú ${mine} %, ${other.name} ${100 - mine} %. Cambiar`);
+  chip.classList.toggle('active', openPicker === 'split' || mine !== HALF);
+  chip.setAttribute('aria-expanded', String(openPicker === 'split'));
+  if ($('#splitPanel').hidden) return;
+  const amount = parseAmount($('#amountInput').value);
+  const parts = amount > 0 ? splitBy(amount, view.sharePct) : null;
+  const money = (me) => (parts ? fmt(me === iPaidForm() ? parts.mine : parts.partner) : '');
+  $('#splitMine').replaceChildren(el('span', {}, `${profile.emoji} Tú`), el('strong', {}, `${mine} %`), el('small', {}, money(true)));
+  $('#splitOther').replaceChildren(el('span', {}, `${other.emoji} ${other.name}`), el('strong', {}, `${100 - mine} %`), el('small', {}, money(false)));
+  const range = $('#splitRange');
+  if (Number(range.value) !== mine) range.value = String(mine);
+  range.setAttribute('aria-valuetext', `Tú ${mine} %, ${other.name} ${100 - mine} %`);
+  $$('#splitPresets button').forEach((b) => b.classList.toggle('active', Number(b.dataset.pct) === mine));
+}
+function setMyPct(mine) {
+  const m = Math.min(99, Math.max(1, Math.round(mine)));
+  view.sharePct = iPaidForm() ? 100 - m : m;
+  updateSharedLook();
+}
+
 /** Un gasto compartido se distingue a simple vista: colores de los dos, título y reparto en Guardar. */
 function updateSharedLook() {
   const editing = !!view.editingSharedId;
-  const on = editing || (!$('#shareCard').hidden && $('#shareToggle').checked);
+  const on = isSharing();
   $('#txForm').classList.toggle('is-shared', on);
   if (!profile) return;
   const other = partnerOf();
   const title = $('#sheetTitle');
   if (!view.editingId && !view.editingInvId && !editing) {
-    title.textContent = view.editingRuleId ? 'Editar fijo' : isRuleForm() ? (on ? 'Fijo compartido' : 'Nuevo fijo') : on ? `A medias con ${other.name}` : 'Nuevo';
+    title.textContent = view.editingRuleId ? 'Editar fijo' : isRuleForm() ? (on ? 'Fijo compartido' : 'Nuevo fijo') : on ? `${view.sharePct === HALF ? 'A medias' : 'Compartido'} con ${other.name}` : 'Nuevo';
   }
-  $('#quickShare').textContent = on ? `👥 Con ${other.name}` : '👥 Compartir';
+  // En un fijo compartido hay cinco botones: textos cortos para que quepan
+  const tight = on && isRuleForm();
+  $('#quickRow').classList.toggle('tight', tight);
+  $('#quickShare').textContent = on ? `👥 ${tight ? '' : 'Con '}${other.name}` : '👥 Compartir';
   const base = $('#saveBtn').textContent;
   const rule = isRuleForm();
   if (!on) {
@@ -2703,11 +2766,11 @@ function updateSharedLook() {
     return;
   }
   const amount = parseAmount($('#amountInput').value);
-  const item = editing && sharedById(view.editingSharedId);
-  let parts = 'La mitad cada uno';
+  renderSplit();
+  let parts = view.sharePct === HALF ? 'La mitad cada uno' : `Tú ${myFormPct()} %  ·  ${other.name} ${100 - myFormPct()} %`;
   if (amount > 0) {
-    const { mine, partner } = splitHalf(amount);
-    const iPaid = !item || item.from === profile.id;
+    const { mine, partner } = splitBy(amount, view.sharePct);
+    const iPaid = iPaidForm();
     parts = `${profile.emoji} Tú ${fmt(iPaid ? mine : partner)}  ·  ${other.emoji} ${other.name} ${fmt(iPaid ? partner : mine)}`;
   }
   $('#numpadSave').replaceChildren(
@@ -2731,14 +2794,14 @@ function refreshShareHint() {
   hint.hidden = !on || isQuick(); // en el rápido, el reparto va en el botón Guardar
   if (hint.hidden) return;
   const amount = parseAmount($('#amountInput').value);
-  const split = amount > 0 ? splitHalf(amount) : null;
-  const parts = split ? `tú ${fmt(split.mine)} y ${other.name} ${fmt(split.partner)}` : 'la mitad cada uno';
+  const split = amount > 0 ? splitBy(amount, view.sharePct) : null;
+  const parts = split ? `tú ${fmt(split.mine)} y ${other.name} ${fmt(split.partner)}` : view.sharePct === HALF ? 'la mitad cada uno' : `tú ${myFormPct()} % y ${other.name} ${100 - myFormPct()} %`;
   const rs = view.editingRuleId && ruleById(view.editingRuleId) && sharedById(ruleById(view.editingRuleId).shareId);
   hint.textContent = rs && rs.status === 'accepted'
-    ? `Fijo compartido a medias (${parts}). Si cambias el importe, la categoría, el día o la nota, ${other.name} tendrá que aceptar el cambio; hasta entonces se apunta como estaba.`
+    ? `Fijo compartido (${parts}). Si cambias el importe, el reparto, la categoría, el día o la nota, ${other.name} tendrá que aceptar el cambio; hasta entonces se apunta como estaba.`
     : isRuleForm()
-    ? `Cada mes se divide a medias (${parts}). ${other.name} tendrá que aceptar este fijo una vez; después su parte se le apunta sola.`
-    : `Se divide a medias: ${parts}. ${other.name} recibirá una notificación para aceptarlo o rechazarlo; si lo rechaza, se te apunta entero.`;
+    ? `Cada mes se divide (${parts}). ${other.name} tendrá que aceptar este fijo una vez; después su parte se le apunta sola.`
+    : `Se divide: ${parts}. ${other.name} recibirá una notificación para aceptarlo o rechazarlo; si lo rechaza, se te apunta entero.`;
 }
 
 function updateRepeatUI() {
@@ -2792,7 +2855,7 @@ function updateRepeatUI() {
 }
 
 /* Selectores de día y mes (propios, en lugar de los desplegables del sistema) */
-let openPicker = null; // 'day' | 'start' | null
+let openPicker = null; // 'day' | 'start' | 'split' (reparto) | null
 let pickerYear = null;
 
 function renderRepeatPickers() {
@@ -3358,6 +3421,7 @@ function resetSheet() {
   view.buyOrder = [];
   view.editingSharedId = null;
   view.ruleAmountOnly = true; // las inversiones mensuales nuevas son aportaciones (solo importe)
+  view.sharePct = HALF; // siempre a medias, salvo que se cambie
   view.catsOpen = false;
   view.catPicked = false; // ¿ha elegido la categoría a mano?
   view.noteFromChip = '';
@@ -3530,7 +3594,9 @@ function openRuleSheet(rule = null) {
     } else {
       view.formCat = rule.category;
       $('#amountInput').value = centsToInput(rule.amount);
-      $('#shareToggle').checked = !!rule.shared && isLive(rule.shareId && sharedById(rule.shareId));
+      const rs = rule.shared && rule.shareId && sharedById(rule.shareId);
+      $('#shareToggle').checked = isLive(rs);
+      if (isLive(rs)) view.sharePct = pctOf(rs.proposal && rs.proposal.by === profile.id ? rs.proposal : rs);
     }
     // Un fijo no cambia de tipo (gasto, ingreso o inversión)
     $$('#typeSeg button').forEach((b) => { b.disabled = b.dataset.type !== rule.kind; });
@@ -3612,11 +3678,11 @@ async function saveForm() {
     } else {
       const tx = { id: uid(), createdAt: Date.now(), ...data };
       if (data.type === 'expense' && $('#shareToggle').checked) {
-        // Se apunta mi mitad; la otra mitad queda pendiente de que el otro perfil la acepte
-        const { mine, partner } = splitHalf(amount);
+        // Se apunta mi parte; la otra queda pendiente de que el otro perfil la acepte
+        const { mine, partner } = splitBy(amount, view.sharePct);
         tx.amount = mine;
         const item = newSharedItem({
-          kind: 'expense', total: amount, partnerAmount: partner, category: data.category, date, note, fromTxId: tx.id,
+          kind: 'expense', total: amount, partnerAmount: partner, partnerPct: view.sharePct, category: data.category, date, note, fromTxId: tx.id,
         });
         tx.sharedId = item.id;
         saveShared();
@@ -3748,11 +3814,11 @@ function saveRule(note) {
       const prev = shiftMonth(todayStr().slice(0, 7), -1);
       if (!r.lastMonth || r.lastMonth < prev) r.lastMonth = prev;
     }
-    syncRuleShare(r);
+    syncRuleShare(r, view.sharePct);
   } else {
     const r = { id: uid(), createdAt: Date.now(), active: true, lastMonth: '', ...data };
     state.recurring.push(r);
-    syncRuleShare(r);
+    syncRuleShare(r, view.sharePct);
   }
   save(); // el fijo, antes de lo que se apunte solo por él
   applyRecurring();
@@ -4239,8 +4305,16 @@ function setTheme(t) {
   applyTheme(t);
 }
 
+/* ---------- Sin zoom ---------- */
+/** iOS no siempre hace caso al viewport: se anula también el gesto de pellizcar. */
+function blockZoom() {
+  for (const type of ['gesturestart', 'gesturechange']) document.addEventListener(type, (e) => e.preventDefault(), { passive: false });
+  document.addEventListener('touchmove', (e) => { if (e.touches.length > 1 && e.cancelable) e.preventDefault(); }, { passive: false });
+}
+
 /* ---------- Eventos ---------- */
 function bindEvents() {
+  blockZoom();
   $('#prevYear').addEventListener('click', () => { view.month = shiftMonth(view.month, -12); render(); });
   $$('#yearSeg button').forEach((b) =>
     b.addEventListener('click', () => { view.yearMode = b.dataset.mode; render(); }));
@@ -4271,9 +4345,15 @@ function bindEvents() {
   });
   $('#quickShare').addEventListener('click', () => {
     $('#shareToggle').checked = !$('#shareToggle').checked;
+    view.sharePct = HALF; // al activarlo, a medias
     updateShareUI();
     updateQuickUI();
   });
+  $('#quickSplit').addEventListener('click', () => togglePicker('split'));
+  $('#splitRange').addEventListener('input', (e) => setMyPct(Number(e.target.value)));
+  $('#splitMinus').addEventListener('click', () => setMyPct(myFormPct() - 1));
+  $('#splitPlus').addEventListener('click', () => setMyPct(myFormPct() + 1));
+  $$('#splitPresets button').forEach((b) => b.addEventListener('click', () => setMyPct(Number(b.dataset.pct))));
   $('#quickRepeat').addEventListener('click', () => setRepeat(!isRuleForm()));
   $('#quickDay').addEventListener('click', () => togglePicker('day'));
   $('#quickStart').addEventListener('click', () => togglePicker('start'));
