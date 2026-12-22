@@ -6,7 +6,7 @@
  * Importes en céntimos (enteros) para evitar errores de redondeo.
  * ========================================================= */
 
-const APP_VERSION = '35'; // el mismo número que CACHE en sw.js
+const APP_VERSION = '36'; // el mismo número que CACHE en sw.js
 const STORAGE_KEY = 'gastos-app-v1';
 
 /* Perfiles: cada uno con sus propios datos. Jorge conserva la clave original (los datos ya existentes). */
@@ -1507,6 +1507,7 @@ function render() {
   if (view.tab === 'fixed') renderFixed();
   if (view.tab === 'shared' && profile) renderShared();
   if (view.tab === 'settings') renderSettings();
+  resumeEnter();
 }
 
 /** Cambia de mes o de año: el contenido entra por el lado que toca. */
@@ -1628,7 +1629,7 @@ function renderInvMonth() {
   box.replaceChildren(el('div', { class: 'inv-fold' + (open ? ' open' : '') },
     el('button', {
       type: 'button', class: 'inv-fold-head', 'aria-expanded': String(open),
-      onclick: () => { view.invOpen = !open; renderInvMonth(); },
+      onclick: () => { view.invOpen = !open; renderInvMonth(); $('.inv-fold-body')?.classList.add('opening'); },
     },
       el('span', { class: 'inv-fold-icon', 'aria-hidden': 'true' }, '📈'),
       el('span', { class: 'inv-fold-main' },

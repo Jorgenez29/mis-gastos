@@ -10,7 +10,7 @@
 const motionOff = matchMedia('(prefers-reduced-motion: reduce)');
 const motionOk = () => !motionOff.matches && document.visibilityState === 'visible';
 
-let enterTimer = null;
+let enterTimer = null, enterAt = 0;
 /** Anima la entrada de la pantalla actual. dir: 1 desde la derecha, -1 desde la izquierda, 0 desde abajo. */
 function playEnter(dir = 0) {
   const root = document.documentElement;
@@ -18,9 +18,23 @@ function playEnter(dir = 0) {
   if (!motionOk()) return;
   void root.offsetWidth; // reinicia la animación si se toca muy seguido
   root.dataset.enter = dir > 0 ? 'right' : dir < 0 ? 'left' : 'up';
+  enterAt = performance.now();
   clearTimeout(enterTimer);
   enterTimer = setTimeout(() => { delete root.dataset.enter; }, 750);
 }
+
+/**
+ * Tras repintar en plena entrada (al abrir la app, la nube contesta enseguida), lo recién pintado sigue
+ * la animación por donde iba. Si empezara otra vez, se vería un segundo parpadeo.
+ */
+function resumeEnter() {
+  if (!document.documentElement.dataset.enter) return;
+  const elapsed = performance.now() - enterAt;
+  for (const a of document.getAnimations()) {
+    if (ENTER_ANIMS.has(a.animationName) && (a.currentTime || 0) < elapsed - 20) a.currentTime = elapsed;
+  }
+}
+const ENTER_ANIMS = new Set(['enter', 'grow-x', 'grow-y', 'pop', 'tick-in', 'badge-in']);
 
 /** Deja una copia que se desvanece en lugar de lo que se va a cerrar. Llamar antes de ocultarlo o vaciarlo. */
 function ghostOut(node, ms = 300) {
