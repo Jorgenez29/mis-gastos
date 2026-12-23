@@ -2204,6 +2204,13 @@ body.locked .app-deco { visibility: hidden; } /* detrás de la pantalla de entra
 }
 .footnote:empty { display: none; }
 
+/* Al abrir la app: primero solo el color de fondo (boot) y luego la pantalla de entrada entera, sin que nada se mueva (arrive) */
+.lock.boot .lock-inner, .lock.boot .deco { opacity: 0; will-change: opacity; }
+.lock.arrive .lock-inner { animation: fade .3s ease-out; }
+.lock.arrive .deco { animation: fade .7s ease-out; }
+.lock.boot .lock-who, .lock.boot .lock-profile, .lock.arrive .lock-who, .lock.arrive .lock-profile { animation: none; }
+@media (prefers-reduced-motion: reduce) { .lock.arrive .lock-inner, .lock.arrive .deco { animation: none; } }
+
 /* La copia de la pantalla de entrada que se desvanece no repite sus animaciones de llegada */
 .lock.ghost .lock-who, .lock.ghost .lock-profile, .lock.ghost .pin-dots i, .lock.ghost .key, .lock.ghost .key::after { animation: none; }
 /* Los cuadros de los números, bien separados del fondo también en oscuro */

@@ -6,7 +6,7 @@
  * Importes en céntimos (enteros) para evitar errores de redondeo.
  * ========================================================= */
 
-const APP_VERSION = '41'; // el mismo número que CACHE en sw.js
+const APP_VERSION = '42'; // el mismo número que CACHE en sw.js
 const STORAGE_KEY = 'gastos-app-v1';
 
 /* Perfiles: cada uno con sus propios datos. Jorge conserva la clave original (los datos ya existentes). */
@@ -705,7 +705,7 @@ function showLockChoose({ link = false } = {}) {
   $('#lockChooseSub').hidden = !link;
   $('#lockProfiles').replaceChildren(
     ...PROFILES.map((p) =>
-      el('button', { type: 'button', class: 'lock-profile', onclick: () => (link ? linkProfile(p) : showLockPin(p)) },
+      el('button', { type: 'button', class: 'lock-profile', onclick: () => (link ? linkProfile(p) : ($('#lockScreen').classList.remove('arrive'), showLockPin(p))) },
         mascot(p), el('span', {}, p.name)))
   );
 }
@@ -814,6 +814,7 @@ function unlock(p) {
   view.tab = 'list';
   syncShared(); // respuestas del otro perfil a mis gastos compartidos
   applyRecurring(); // fijos pendientes de este perfil
+  $('#lockScreen').classList.remove('arrive');
   const gone = ghostOut($('#lockScreen'), 460);
   for (const d of [gone && gone.querySelector('.deco'), $('#appDeco')]) syncDeco($('#lockScreen .deco'), d);
   $('#lockScreen').hidden = true;
@@ -4885,6 +4886,9 @@ bindEvents();
 buildKeypad();
 cloudBoot(); // sincronización con la nube (si está configurada)
 lock(); // al arrancar siempre se pide el PIN (y, con la nube, la primera vez el email y la contraseña)
+// Hasta aquí solo se veía el color de fondo. La pantalla de entrada aparece ya terminada, toda a la vez,
+// y dos fotogramas después, para que lo pesado del arranque no se coma el principio de la animación
+requestAnimationFrame(() => requestAnimationFrame(() => $('#lockScreen').classList.replace('boot', 'arrive')));
 
 // Si la app pasa más de 5 minutos en segundo plano, se bloquea otra vez.
 // Al volver (o al cambiar de día) se revisan los fijos del perfil abierto.

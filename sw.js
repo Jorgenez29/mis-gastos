@@ -1,7 +1,7 @@
 // Service worker: permite usar la app sin conexión.
 // IMPORTANTE: cambia el número de versión cada vez que publiques cambios,
 // para que el iPhone descargue la nueva versión (y el mismo en APP_VERSION, en app.js).
-const CACHE = 'gastos-v41';
+const CACHE = 'gastos-v42';
 const LOGO_CACHE = 'gastos-logos'; // se conserva entre versiones
 const LIB_CACHE = 'gastos-firebase'; // librería de Firebase (cada versión tiene su propia URL)
 const LOGO_HOSTS = ['financialmodelingprep.com', 'coin-images.coingecko.com', 'assets.coingecko.com'];
@@ -75,16 +75,8 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
   if (url.searchParams.has('fresh')) return; // la app pide lo publicado, no lo guardado
 
-  // La configuración de la nube, primero de internet: así un cambio se aplica al momento
-  if (url.pathname.endsWith('/firebase-config.js')) {
-    event.respondWith(
-      caches.open(CACHE).then((cache) =>
-        fetch(req)
-          .then((res) => { if (res.ok) cache.put(req, res.clone()); return res; })
-          .catch(() => cache.match(req, { ignoreSearch: true })))
-    );
-    return;
-  }
+  // Todos salen de la caché, también la configuración de la nube: si uno solo esperase a internet,
+  // el PIN no aparecería hasta que contestara
   event.respondWith(
     caches.open(CACHE).then(async (cache) => {
       const cached = await cache.match(req, { ignoreSearch: true });

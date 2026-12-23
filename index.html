@@ -19,14 +19,19 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="stylesheet" href="styles.css">
   <script>
-    // Apariencia elegida en Ajustes, antes de pintar nada (sin elegir: la del sistema)
+    // Apariencia elegida en Ajustes (sin elegir: la del sistema) y colores del perfil de este iPhone,
+    // antes de pintar nada: así el fondo no cambia de color al salir el PIN
     (function () {
-      var t = localStorage.getItem('gastos-tema');
-      if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
+      var root = document.documentElement, t = localStorage.getItem('gastos-tema');
+      if (t === 'light' || t === 'dark') root.dataset.theme = t;
+      try {
+        var link = JSON.parse(localStorage.getItem('gastos-nube'));
+        if (link && link.profile && localStorage.getItem('gastos-nube-desactivada') !== '1') root.dataset.profile = link.profile;
+      } catch (e) { /* sin cuenta vinculada */ }
     })();
   </script>
 </head>
-<body>
+<body class="locked">
   <!-- Fondo de toda la app: luces de color y billetes que suben volando -->
   <div class="deco app-deco" id="appDeco" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
 
@@ -267,7 +272,7 @@
   </div>
 
   <!-- Pantalla de inicio: elegir perfil y contraseña -->
-  <div class="lock" id="lockScreen" role="dialog" aria-modal="true" aria-label="Elegir perfil">
+  <div class="lock boot" id="lockScreen" role="dialog" aria-modal="true" aria-label="Elegir perfil">
     <div class="deco" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
     <div class="lock-inner">
       <p class="lock-brand" aria-hidden="true"><span>€</span>Mis Gastos</p>
