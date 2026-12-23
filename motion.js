@@ -65,117 +65,120 @@ function ghostSaved(node) {
 }
 
 /* ---------- La hoja sale del botón + como una gota y, al cerrarse, vuelve a él ----------
- * La silueta son dos piezas unidas como un líquido: el botón, que se queda quieto y redondo, y el
- * cuerpo de la gota, que sale por arriba, sube con un cuello fino y se abre hasta ser la hoja.
- * Solo es un recorte (clip-path); el cristal y los fundidos están en styles.css.
+ * Todo lo que se mueve es tamaño, posición y transparencia (transform y opacity): es lo único que el
+ * iPhone anima con la gráfica, sin repintar en cada fotograma. Por eso la gota es una pieza aparte, de
+ * cristal y con la silueta ya hecha, que crece desde el botón, y la hoja aparece entera dentro de ella.
  */
-const DROP_IN_MS = 420, DROP_MS = 330;
-const DROP_FRAMES = 22, DROP_ROWS = 48;
-let dropGeo = null;
+const DROP_IN_MS = 460, DROP_MS = 340;
+const DROP_FRAMES = 24;
 
 const ramp = (v, a, b) => Math.min(1, Math.max(0, (v - a) / (b - a)));
-const ease = (s) => s * s * (3 - 2 * s);
 const mix = (a, b, s) => a + (b - a) * s;
 
-/** Medidas de la hoja y del botón. Se toman cada vez: la hoja cambia de alto. */
-function aimDrop(backdrop, btn) {
-  const sheet = backdrop.querySelector('.sheet');
-  const r = btn.getBoundingClientRect(), box = backdrop.getBoundingClientRect();
-  dropGeo = { // el centro no cambia aunque el botón esté encogido por el toque o la hoja a medio arrastrar
-    x: r.left + r.width / 2 - box.left - sheet.offsetLeft, y: r.top + r.height / 2 - box.top - sheet.offsetTop,
-    r: btn.offsetWidth / 2, w: sheet.offsetWidth, h: sheet.offsetHeight,
-  };
-  sheet.style.setProperty('--scroll', sheet.scrollTop + 'px');
-}
-
 /**
- * Silueta de la gota en el momento p (0 = el botón, 1 = la hoja entera), como lista de puntos [x, y]:
- * baja por la derecha y sube por la izquierda. Los lados van del cuerpo al botón por su tangente,
- * algo hundidos: así se afina como una gota y la base del botón no cambia hasta que el cuerpo la cubre.
+ * Silueta de la gota a su tamaño mayor, como lista de puntos [x, y]: arriba un círculo tan ancho como
+ * la caja, abajo la punta redonda del botón (radio r) y los lados por la tangente, algo hundidos.
  */
-function dropOutline({ x, y, r, w, h }, p) {
-  const s = ramp(p, 0, 0.74), fall = ramp(p, 0.5, 1);
-  const top = mix(y - r * 0.8, -70, mix(Math.pow(s, 1.7), 1 - Math.pow(1 - s, 2.2), 0.45));
-  const bottom = mix(y + r * 0.8 - ease(ramp(p, 0, 0.3)) * r * 1.7, h + 110, Math.pow(fall, 1.7));
-  const mid = (top + bottom) / 2, tall = (bottom - top) / 2;
-  // El cuerpo se infla redondo mientras sube; al final se abre hasta tapar la hoja entera
-  const half = Math.max(tall * mix(1, 0.84, ease(ramp(p, 0, 0.3))), (Math.max(x, w - x) + 80) * ease(ramp(p, 0.45, 0.95)));
-  const round = mix(Math.min(half, tall), Math.min(half, tall, 60), ease(ramp(p, 0.6, 1)));
-
-  const arc = (radius, dy) => Math.sqrt(Math.max(0, radius * radius - dy * dy));
-  const body = (py) => (py < top || py > bottom ? 0 : half - round + arc(round, Math.max(0, Math.abs(py - mid) - tall + round)));
-  const ball = (py) => arc(r, py - y);
-
-  // Tangente común entre el botón y la curva de abajo del cuerpo: punto de contacto en cada uno
-  const cx = half - round, cy = bottom - round, dx = cx, dy = cy - y, len = Math.sqrt(dx * dx + dy * dy) || 1;
-  const cos = (r - round) / len;
-  let side = null;
-  if (Math.abs(cos) < 1 && dy < 0) {
-    const sin = Math.sqrt(1 - cos * cos), nx = (dx * cos - dy * sin) / len, ny = (dy * cos + dx * sin) / len;
-    side = { x0: r * nx, y0: y + r * ny, x1: cx + round * nx, y1: cy + round * ny };
-    side.sag = Math.min(24, 0.1 * (side.y0 - side.y1));
+function dropShape(w, h, r) {
+  const R = w / 2, y1 = h - r, a = Math.asin(Math.min(0.98, (R - r) / Math.max(1, y1 - R)));
+  const right = [];
+  const N = 30;
+  for (let i = 0; i <= N; i++) { // de lo más alto al punto de contacto
+    const t = mix(-Math.PI / 2, a, i / N);
+    right.push([R + R * Math.cos(t), R + R * Math.sin(t)]);
   }
-  const width = (py) => {
-    if (side && py > side.y1 && py < side.y0) {
-      const u = (py - side.y1) / (side.y0 - side.y1), wave = Math.sin(Math.PI * u);
-      return mix(side.x1, side.x0, u) - side.sag * wave * wave;
-    }
-    return Math.max(body(py), ball(py));
-  };
-
-  const first = Math.min(top, y - r), last = Math.max(bottom, y + r);
-  const right = [], left = [];
-  for (let n = 0; n <= DROP_ROWS; n++) {
-    const py = mix(first, last, (1 - Math.cos(Math.PI * n / DROP_ROWS)) / 2); // más puntos en las puntas
-    const half0 = n && n < DROP_ROWS ? width(py) : 0;
-    right.push([x + half0, py]);
-    left.push([x - half0, py]);
+  const [ax, ay] = right[N], bx = R + r * Math.cos(a), by = y1 + r * Math.sin(a), sag = 0.07 * (by - ay);
+  for (let i = 1; i < 12; i++) {
+    const u = i / 12, wave = Math.sin(Math.PI * u);
+    right.push([mix(ax, bx, u) - sag * wave * wave, mix(ay, by, u)]);
   }
-  return right.concat(left.reverse());
+  for (let i = 0; i <= 10; i++) {
+    const t = mix(a, Math.PI / 2, i / 10);
+    right.push([R + r * Math.cos(t), y1 + r * Math.sin(t)]);
+  }
+  return right.concat(right.slice(1, -1).reverse().map(([x, y]) => [w - x, y]));
 }
-/** El mismo contorno, metido hacia dentro. */
-function dropInset(pts, by) {
-  const n = pts.length;
-  return pts.map((c, i) => {
-    let a = pts[(i + n - 1) % n], b = pts[(i + 1) % n];
-    if (a[0] === c[0] && a[1] === c[1]) a = pts[(i + n - 2) % n]; // las puntas están repetidas
-    if (b[0] === c[0] && b[1] === c[1]) b = pts[(i + 2) % n];
-    const tx = b[0] - a[0], ty = b[1] - a[1], len = Math.sqrt(tx * tx + ty * ty) || 1;
-    return [c[0] - ty / len * by, c[1] + tx / len * by];
-  });
+/** Tamaño de la gota en el momento t (0 = dentro del botón, 1 = tapa la hoja): primero se estira hacia arriba y luego se abre. */
+function dropScale(t, { w, h, r }) {
+  const up = ramp(t, 0, 0.7), open = ramp(t, 0.02, 0.8);
+  const rise = mix(Math.pow(up, 1.6), 1 - Math.pow(1 - up, 2.4), 0.6);
+  const wide = mix(Math.pow(open, 1.8), 1 - Math.pow(1 - open, 2.2), 0.55);
+  return [mix(r * 0.9 / w, 1.5, wide), mix(r * 1.1 / h, 1.05, rise)];
 }
 
-/** Pone en marcha el recorte de la hoja y el de su brillo (un aro con la misma forma). */
-function dropRun(backdrop, closing, delay = 0) {
+/** Pone la gota en su sitio, detrás de la hoja, y la hace crecer (o encoger). from: por dónde empieza, de 0 a 1. */
+function dropRun(backdrop, btn, closing, delay = 0, from = 0) {
   const sheet = backdrop.querySelector('.sheet');
-  const text = (pts) => pts.map((q) => `${q[0].toFixed(1)}px ${q[1].toFixed(1)}px`).join(', ');
-  const clip = [], line = [], glow = [];
+  const b = btn.getBoundingClientRect(), box = backdrop.getBoundingClientRect();
+  const W = sheet.offsetWidth, H = sheet.offsetHeight, r = btn.offsetWidth / 2;
+  // El centro del botón, visto desde la hoja: no cambia aunque esté encogido por el toque
+  const x = b.left + b.width / 2 - box.left - sheet.offsetLeft, y = b.top + b.height / 2 - box.top - sheet.offsetTop;
+  const w = Math.round(Math.max(W * 1.1, 2 * Math.max(x, W - x))), h = Math.round(Math.max(y + r + 24, w * 1.3));
+  const line = 'M' + dropShape(w, h, r * 1.7).map((q) => q[0].toFixed(1) + ' ' + q[1].toFixed(1)).join('L') + 'Z';
+
+  const frame = document.createElement('div'); // lo que se salga de la hoja no se ve
+  frame.className = 'drop-frame';
+  frame.setAttribute('aria-hidden', 'true');
+  frame.style.cssText = `left:${sheet.offsetLeft}px;top:${sheet.offsetTop}px;width:${W}px;height:${H}px`;
+  const drop = document.createElement('div');
+  drop.className = 'drop-glass';
+  drop.style.cssText = `left:${x - w / 2}px;top:${y + r - h}px;width:${w}px;height:${h}px`;
+  // Solo medidas: aquí no entra ningún dato
+  drop.innerHTML = `<i style="height:${(w / 2 + (h - w / 2) * 0.62).toFixed(0)}px;border-radius:50%/${(w / 2).toFixed(0)}px ${(w / 2).toFixed(0)}px ${((h - w / 2) * 0.62).toFixed(0)}px ${((h - w / 2) * 0.62).toFixed(0)}px"></i>`
+    + `<svg viewBox="0 0 ${w} ${h}"><path class="glass" d="${line}"/><path class="edge" d="${line}"/></svg>`;
+  frame.append(drop);
+  backdrop.querySelectorAll('.drop-frame').forEach((f) => f.remove());
+  sheet.before(frame);
+
+  const time = { duration: closing ? DROP_MS : DROP_IN_MS, delay, fill: 'both' };
+  const grow = [];
   for (let i = 0; i <= DROP_FRAMES; i++) {
-    const t = i / DROP_FRAMES;
-    const pts = dropOutline(dropGeo, closing ? 1 - Math.pow(t, 1.12) : t), out = text([...pts, pts[0]]);
-    const ring = (by) => { const inn = dropInset(pts, by); return { clipPath: `polygon(evenodd, ${out}, ${text([...inn, inn[0]])})` }; };
-    clip.push({ clipPath: `polygon(${out})` });
-    line.push(ring(1.2));
-    glow.push(ring(4));
+    const t = i / DROP_FRAMES, [sx, sy] = dropScale(closing ? 1 - t : t, { w, h, r });
+    grow.push({ transform: `scale(${sx.toFixed(4)}, ${sy.toFixed(4)})` });
   }
-  const time = { duration: closing ? DROP_MS : DROP_IN_MS, delay, fill: closing ? 'both' : 'none' };
-  backdrop.style.setProperty('--drop-t', time.duration + 'ms');
-  sheet.animate(clip, time);
-  sheet.animate(line, { ...time, pseudoElement: '::after' });
-  sheet.animate(glow, { ...time, pseudoElement: '::before' });
+  const start = `translateY(${closing ? sheet.style.getPropertyValue('--drag') || '0px' : '0px'})`; // si se arrastraba, sigue desde ahí
+  sheet.style.transformOrigin = `${x.toFixed(1)}px ${y.toFixed(1)}px`;
+  const anims = [
+    drop.animate(grow, time),
+    sheet.animate(closing
+      ? [{ opacity: 1, transform: `${start} scale(1)`, easing: 'ease-in' }, { opacity: 0, transform: 'translateY(0px) scale(.94)', offset: 0.46 }, { opacity: 0, transform: 'translateY(0px) scale(.94)' }]
+      : [{ opacity: 0, transform: `${start} scale(.94)` }, { opacity: 0, transform: `${start} scale(.94)`, offset: 0.36, easing: 'cubic-bezier(.3, .4, .3, 1)' }, { opacity: 1, transform: 'translateY(0px) scale(1)', offset: 0.88 }, { opacity: 1, transform: 'translateY(0px) scale(1)' }], time),
+    backdrop.animate([{ opacity: closing ? 1 : 0 }, { opacity: closing ? 0 : 1 }], { ...time, easing: 'ease-out', pseudoElement: '::before' }),
+  ];
+  if (from) anims.forEach((a) => { a.currentTime = delay + from * time.duration; });
+  if (closing) return;
+  backdrop.dropAnims = anims;
+  anims[0].onfinish = () => dropDone(backdrop); // ya está la hoja: fuera la gota y todo lo que ocupa
 }
 
+function dropDone(backdrop) {
+  (backdrop.dropAnims || []).forEach((a) => { a.onfinish = null; a.cancel(); });
+  backdrop.dropAnims = null;
+  backdrop.querySelectorAll('.drop-frame').forEach((f) => f.remove());
+  backdrop.querySelector('.sheet').style.transformOrigin = '';
+  backdrop.classList.remove('dropping');
+}
 function dropOpen(backdrop, btn) {
   if (!motionOk()) return;
-  aimDrop(backdrop, btn);
-  backdrop.classList.add('drop');
-  dropRun(backdrop, false);
+  backdrop.classList.add('drop', 'dropping');
+  dropRun(backdrop, btn, false);
+}
+/** Cuánto le faltaba por abrirse a la hoja, de 0 (abierta del todo) a 1. */
+function dropLeft(backdrop) {
+  const a = backdrop.dropAnims && backdrop.dropAnims[0];
+  return a ? 1 - Math.min(1, (a.currentTime || 0) / DROP_IN_MS) : 0;
 }
 /** ghost: la copia de la hoja que se está cerrando (si no hay animaciones, no hay copia). */
-function dropBack(ghost, btn, delay) {
+function dropBack(ghost, btn, delay, from) {
   if (!ghost) return;
-  dropRun(ghost, true, delay);
-  plop(btn, delay + DROP_MS - 40);
+  dropRun(ghost, btn, true, delay, from);
+  plop(btn, delay + (1 - from) * DROP_MS - 40);
+}
+/** Con una hoja abierta encima, el fondo se queda quieto. */
+function restDeco() {
+  const sheets = [...document.querySelectorAll('.backdrop')], deco = document.querySelector('.app-deco');
+  const look = new MutationObserver(() => deco.classList.toggle('rest', sheets.some((s) => !s.hidden)));
+  sheets.forEach((s) => look.observe(s, { attributeFilter: ['hidden'] }));
 }
 /** El botón se bambolea cuando la gota acaba de entrar. */
 let plopTimer = null;

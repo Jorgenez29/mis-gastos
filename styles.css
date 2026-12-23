@@ -1961,45 +1961,25 @@ button.set-row::after { content: ""; flex: none; width: 7px; height: 7px; margin
   .tabbar::before { width: 34px; margin-left: 3px; }
 }
 
-/* La hoja sale del botón + como una gota de cristal y vuelve a él. La silueta la calcula motion.js (dropShape) */
+/* La hoja sale del botón + como una gota de cristal y vuelve a él: el movimiento está en motion.js (dropRun).
+   Aquí nada se anima: solo cómo es el cristal. Animar otra cosa que no sea transform u opacity va a tirones en el iPhone. */
 :where(:root) { --glass: rgba(255, 255, 255, .34); --glass-rim: rgba(255, 255, 255, .95); }
 @media (prefers-color-scheme: dark) { :where(:root:not([data-theme="light"])) { --glass: rgba(120, 130, 150, .2); --glass-rim: rgba(255, 255, 255, .5); } }
 :where(:root[data-theme="dark"]) { --glass: rgba(120, 130, 150, .2); --glass-rim: rgba(255, 255, 255, .5); }
-.sheet#txForm { position: relative; }
-.backdrop.drop { animation: drop-shade var(--drop-t) ease-out; } /* se oscurece el fondo, no la gota */
-.backdrop.drop .sheet { animation: drop-in var(--drop-t) linear; }
-.backdrop.drop .sheet > * { animation: drop-show var(--drop-t) ease-out; }
-.drop .sheet::before, .drop .sheet::after { /* brillo del borde del cristal: un filo y un halo hacia dentro */
-  content: ""; position: absolute; z-index: 5; left: 0; right: 0; top: var(--scroll, 0px); height: 100%; pointer-events: none; opacity: 0;
-  background: var(--glass-rim); animation: rim-out var(--drop-t) ease-out;
-}
-.drop .sheet::before { background: color-mix(in srgb, var(--glass-rim) 26%, transparent); }
-@keyframes drop-shade { from { background-color: transparent; } }
-@keyframes drop-show { 0%, 42% { opacity: 0; } }
-@keyframes rim-out { 0%, 50% { opacity: 1; } 85% { opacity: 0; } }
-@keyframes drop-in { /* al llegar arriba rebota un poco */
-  0% { opacity: 0; }
-  8% { opacity: 1; }
-  0%, 50% { background-color: var(--glass); -webkit-backdrop-filter: blur(16px) saturate(1.8) brightness(1.12); backdrop-filter: blur(16px) saturate(1.8) brightness(1.12); }
-  55% { transform: none; transform-origin: 50% 100%; animation-timing-function: ease-out; }
-  78% { transform: scaleY(1.016); transform-origin: 50% 100%; animation-timing-function: ease-in-out; }
-  100% { transform: none; transform-origin: 50% 100%; -webkit-backdrop-filter: blur(16px) saturate(1) brightness(1); backdrop-filter: blur(16px) saturate(1) brightness(1); }
-}
-.backdrop.ghost.drop { animation: drop-dim var(--drop-t) ease-in var(--late, 0s) both; }
-.backdrop.ghost.drop .sheet { animation: drop-out var(--drop-t) linear var(--late, 0s) both; }
-.backdrop.ghost.drop .sheet > * { animation: drop-hide var(--drop-t) ease-in var(--late, 0s) both; }
-.backdrop.ghost.drop .sheet::before, .backdrop.ghost.drop .sheet::after { animation: rim-in var(--drop-t) linear var(--late, 0s) both; }
-.ghost.saved { --late: .38s; }
-@keyframes drop-dim { to { background-color: transparent; } }
-@keyframes drop-hide { 55%, 100% { opacity: 0; } }
-@keyframes rim-in { 0%, 12% { opacity: 0; } 45%, 100% { opacity: 1; } }
-@keyframes drop-out {
-  0% { transform: translateY(var(--drag, 0px)); -webkit-backdrop-filter: blur(16px) saturate(1) brightness(1); backdrop-filter: blur(16px) saturate(1) brightness(1); animation-timing-function: ease-out; }
-  45%, 100% { background-color: var(--glass); -webkit-backdrop-filter: blur(16px) saturate(1.8) brightness(1.12); backdrop-filter: blur(16px) saturate(1.8) brightness(1.12); }
-  60% { transform: none; }
-  92% { opacity: 1; }
-  100% { transform: none; opacity: 0; }
-}
+.backdrop.drop, .backdrop.drop .sheet { animation: none; }
+.backdrop.drop { background: none; }
+.backdrop.drop::before { content: ""; position: absolute; inset: 0; background: rgba(10, 8, 20, .5); } /* se oscurece el fondo, no la gota */
+@media (prefers-color-scheme: dark) { :where(:root:not([data-theme="light"])) .backdrop.drop::before { background: rgba(0, 0, 0, .65); } }
+:where(:root[data-theme="dark"]) .backdrop.drop::before { background: rgba(0, 0, 0, .65); }
+.backdrop.drop .sheet { position: relative; }
+.dropping .sheet, .dropping .sheet * { transition: none !important; }
+.drop-frame { position: absolute; overflow: hidden; border-radius: 24px 24px 0 0; pointer-events: none; }
+.drop-glass { position: absolute; transform-origin: 50% 100%; will-change: transform; }
+/* La lente que desenfoca es un óvalo metido en la silueta: con bordes redondeados y no con un recorte, que cuesta mucho más */
+.drop-glass i { position: absolute; left: 0; top: 0; width: 100%; -webkit-backdrop-filter: blur(14px) saturate(1.8); backdrop-filter: blur(14px) saturate(1.8); }
+.drop-glass svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.drop-glass .glass { fill: var(--glass); }
+.drop-glass .edge { fill: none; stroke: var(--glass-rim); stroke-width: 5; opacity: .85; }
 .fab.plop { transform-origin: 50% 100%; animation: plop .5s ease-out; } /* la base no se mueve: solo cede y sube por arriba */
 @keyframes plop { 0% { transform: none; } 20% { transform: scale(1.08, .84); } 42% { transform: scale(.95, 1.12); } 64% { transform: scale(1.03, .96); } 84% { transform: scale(.99, 1.015); } }
 
@@ -2198,8 +2178,7 @@ body.locked .app-deco { visibility: hidden; } /* detrás de la pantalla de entra
 .deco i:nth-child(7) { --s: 28px; --x: 47%; --t: 22s; --d: -18s; --w: 2.4s; --sway: 20px; }
 .deco i:nth-child(8) { --s: 42px; --x: 40%; --t: 28s; --d: -6s; --w: 3.1s; --sway: -20px; }
 /* Con una hoja abierta encima, el fondo se queda quieto: menos trabajo para el móvil */
-body:has(.backdrop:not([hidden]):not(.ghost)) { --run: paused; }
-.app-deco::before, .app-deco::after, .app-deco i, .app-deco i::before { animation-play-state: var(--run, running); }
+.app-deco.rest::before, .app-deco.rest::after, .app-deco.rest i, .app-deco.rest i::before { animation-play-state: paused; }
 
 /* La barra de arriba deja ver el fondo hasta que pasa algo por debajo */
 .topbar { background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; transition: background-color .25s; }

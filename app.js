@@ -6,7 +6,7 @@
  * Importes en céntimos (enteros) para evitar errores de redondeo.
  * ========================================================= */
 
-const APP_VERSION = '39'; // el mismo número que CACHE en sw.js
+const APP_VERSION = '40'; // el mismo número que CACHE en sw.js
 const STORAGE_KEY = 'gastos-app-v1';
 
 /* Perfiles: cada uno con sus propios datos. Jorge conserva la clave original (los datos ya existentes). */
@@ -825,6 +825,7 @@ function unlock(p) {
   window.scrollTo(0, 0);
   // Si el otro perfil le ha enviado gastos compartidos, se le muestran nada más entrar
   if (myNotifications().actions.length) openNotifs();
+  setTimeout(warmSheet, 900);
   // Con la nube: se conecta y trae lo último (mientras, se ve lo guardado en el iPhone)
   if (cloudMode() && cloud.user && linkedProfile() === p) cloudStart();
 }
@@ -3797,12 +3798,32 @@ function openRuleSheet(rule = null) {
 }
 
 /** saved: se acaba de guardar; la hoja enseña un ✓ un instante antes de bajar (los datos ya están guardados). */
+/**
+ * Dibujar el formulario por primera vez cuesta mucho (letras, iconos): se hace nada más entrar, sin que
+ * se vea, para que el botón + responda al momento también la primera vez.
+ */
+function warmSheet() {
+  if (!profile || $$('.backdrop, .dialog-backdrop').some((b) => !b.hidden)) return;
+  const back = $('#backdrop'), focused = document.activeElement;
+  back.style.visibility = 'hidden';
+  openSheet();
+  void back.offsetHeight;
+  back.hidden = true;
+  unlockScroll();
+  resetSheet();
+  back.style.visibility = '';
+  if (focused && focused !== document.activeElement && focused !== document.body) focused.focus();
+}
 function closeSheet(saved = false) {
   const back = $('#backdrop'), drop = back.classList.contains('drop'); // salió del botón +: vuelve a él
-  if (drop) aimDrop(back, $('#fab'));
+  const from = drop ? dropLeft(back) : 0; // cerrada a medio abrir: vuelve desde donde estaba
   const ghost = saved === true ? ghostSaved(back) : ghostOut(back, drop ? DROP_MS : undefined);
-  if (drop) dropBack(ghost, $('#fab'), saved === true ? SAVED_MS : 0);
-  back.classList.remove('drop');
+  if (drop) {
+    if (ghost) ghost.classList.remove('dropping');
+    dropBack(ghost, $('#fab'), saved === true ? SAVED_MS : 0, from);
+    dropDone(back);
+    back.classList.remove('drop');
+  }
   back.hidden = true;
   unlockScroll();
   document.activeElement && document.activeElement.blur();
@@ -4593,6 +4614,7 @@ function blockZoom() {
 function bindEvents() {
   blockZoom();
   watchScroll();
+  restDeco();
   $$('.segmented').forEach(slidingThumb);
   $('.search-open span').replaceChildren(lineIcon('search'));
   swipeToDelete($('#txList'), '.mini-tx', deleteBySwipe);
