@@ -455,19 +455,24 @@ function copyRow(label, text) {
 /** Cómo queda la automatización: captura real de lo que ya hay y, debajo, dibujada, la acción que se añade. */
 function shortcutFigure() {
   const chip = (t) => el('span', { class: 'sc-chip' }, t);
-  const row = (depth, name, ...value) => el('div', { class: 'sc-row', style: `--d:${depth}` }, el('span', {}, name), el('span', { class: 'sc-value' }, ...value));
-  const globe = svg('svg', { viewBox: '0 0 24 24', class: 'line-icon' });
-  globe.append(svg('path', { d: 'M12 20.500a8.5 8.5 0 1 0 0-17 8.5 8.5 0 0 0 0 17zM3.5 12h17M12 3.500c5 5.500 5 11.500 0 17M12 3.500c-5 5.500-5 11.500 0 17' }));
+  const row = (name, ...value) => el('div', { class: 'sc-row' }, el('span', {}, name), el('span', { class: 'sc-value' }, ...value));
+  const field = (name, ...value) => el('div', { class: 'sc-row sc-field' }, el('i', { class: 'sc-minus' }), el('span', {}, name), el('span', { class: 'sc-value' }, ...value), el('i', { class: 'sc-grip' }));
+  const add = () => el('div', { class: 'sc-row sc-field sc-add' }, el('i', { class: 'sc-plus' }), el('span', {}, 'Añadir nuevo campo'));
+  const inside = (name) => el('p', { class: 'sc-inside' }, 'Al tocar ', el('b', {}, '«1 ítem»'), ' de ', el('b', {}, name), ' se abre otra pantalla:');
+  const item = () => el('span', { class: 'sc-tap' }, '1 ítem');
+  const tray = svg('svg', { viewBox: '0 0 24 24', class: 'line-icon' });
+  tray.append(svg('path', { d: 'M8.500 8H7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7a2 2 0 0 0-2-2h-1.500M12 4v10M9 11.200l3 3 3-3' }));
   return el('figure', { class: 'sc' },
     el('img', { src: 'icons/automatizacion.webp', width: 780, height: 311, alt: 'Atajos: «Al usar Cualquier tarjeta» y, debajo, «Mostrar notificación» con Importe y Comercio.' }),
     el('div', { class: 'sc-card' },
-      el('div', { class: 'sc-head' }, el('span', { class: 'sc-ico' }, globe), el('span', {}, 'Obtener contenido de ', chip('https://firestore…'))),
-      row(0, 'Método', chip('POST')),
-      row(0, 'Cuerpo de la solicitud', chip('JSON')),
-      row(1, 'fields', 'Diccionario'),
-      row(2, 'compra', 'Diccionario'),
-      row(3, 'stringValue', chip('Importe'), chip('Comercio'))),
-    el('figcaption', {}, 'Los dos primeros bloques son una captura real. El tercero es un dibujo de la acción que tienes que añadir: en tu iPhone puede verse algo distinto.'));
+      el('div', { class: 'sc-head' }, el('span', { class: 'sc-ico' }, tray), el('span', {}, 'Obtener contenido de ', chip('https://firestore…'))),
+      row('Método', 'POST'), row('Cabeceras', '›'), row('Cuerpo de la solicitud', 'JSON'),
+      field('fields', item()), add()),
+    inside('fields'),
+    el('div', { class: 'sc-card' }, field('compra', item()), add()),
+    inside('compra'),
+    el('div', { class: 'sc-card' }, field('stringValue', chip('Importe'), chip('Comercio')), add()),
+    el('figcaption', {}, 'Los dos primeros bloques son una captura real. El resto es un dibujo hecho a partir de la pantalla de un iPhone: puede cambiar algún detalle.'));
 }
 
 function renderPaySetup() {
@@ -491,12 +496,22 @@ function renderPaySetup() {
       step(p('Añade ', b('Mostrar notificación'), ' con ', b('Importe'), ' y ', b('Comercio'), ', como en la captura. Es opcional: sirve para ver que el atajo ha saltado.')),
       step(p('Añade la acción ', b('Obtener contenido de URL'), ' y pega tu dirección en «URL»:'),
         on ? copyRow('la dirección', cloud.backend.inboxUrl(pays.key)) : p(el('em', {}, 'Aparecerá aquí cuando lo actives, con el botón de arriba.'))),
-      step(p('Despliega esa acción con la flecha ', b('›'), '. En el método pon ', b('POST'), ' y en el cuerpo de la solicitud, ', b('JSON'), '.')),
-      step(p('Añade un campo de tipo ', b('Diccionario'), ' con este nombre:'), copyRow('el primer nombre', 'fields')),
-      step(p('Entra en él y añade otro ', b('Diccionario'), ':'), copyRow('el segundo nombre', 'compra')),
-      step(p('Entra también en ese y añade un campo de tipo ', b('Texto'), ':'), copyRow('el tercer nombre', 'stringValue')),
-      step(p('Como valor de ese texto, inserta ', b('Importe'), ' y ', b('Comercio'), ', igual que en la notificación. Guarda y listo.'))),
-    p('Pega los tres nombres en vez de escribirlos: tienen que ir tal cual, con sus minúsculas.'),
+      step(p('Despliega esa acción con la flecha ', b('›'), '. En «Método» pon ', b('POST'), ' y en «Cuerpo de la solicitud», ', b('JSON'), '. «Cabeceras» se deja como está.')),
+      step(p('Pulsa ', b('Añadir nuevo campo'), ' › ', b('Diccionario'), '. En «Clave» pega:'), copyRow('el primer nombre', 'fields')),
+      step(p('En la fila de ', b('fields'), ', toca ', b('«0 ítems»'), '. Se abre otra pantalla. ', b('Ahí dentro'), ', pulsa ', b('Añadir nuevo campo'), ' › ', b('Diccionario'), ' y en «Clave» pega:'), copyRow('el segundo nombre', 'compra')),
+      step(p('En la fila de ', b('compra'), ', toca su ', b('«0 ítems»'), '. Se abre otra pantalla. ', b('Ahí dentro'), ', pulsa ', b('Añadir nuevo campo'), ' › ', b('Texto'), ' y en «Clave» pega:'), copyRow('el tercer nombre', 'stringValue')),
+      step(p('En el valor de ese texto, inserta ', b('Importe'), ' y ', b('Comercio'), ', igual que en la notificación.')),
+      step(p('Vuelve atrás y compruébalo: en la pantalla principal solo se ve ', b('fields'), ', con ', b('«1 ítem»'), '.'))),
+    el('div', { class: 'pay-warn pay-tip', role: 'note' }, el('span', { 'aria-hidden': 'true' }, '⚠️'),
+      el('span', {}, b('¿Ves fields, compra y otro campo uno debajo de otro? '), 'Así no funciona: tienen que ir uno dentro de otro. Deja solo fields, borra los demás con el botón rojo «–» y sigue desde el paso 6.')),
+    p('Pega los tres nombres en vez de escribirlos: tienen que ir tal cual, con sus mayúsculas y minúsculas.'),
+    title('Probarlo sin pagar'),
+    el('ol', { class: 'pay-steps' },
+      step(p('Entra otra vez en ', b('fields'), ' › ', b('compra'), ' y pega esto en el valor, justo ', b('delante de Importe'), ', sin borrar nada:'), copyRow('la compra de prueba', '1,00 €Prueba del atajo')),
+      step(p('Vuelve a la pantalla principal y pulsa ', b('▶'), '. Si pregunta si puede conectarse a firestore.googleapis.com, elige ', b('Permitir siempre'), '.')),
+      step(p('Abre la app. Tiene que salir «Prueba del atajo» por 1,00 €: descártala.')),
+      step(p(b('Borra el texto que pegaste'), ' y deja solo Importe y Comercio. Si no, todas tus compras saldrían como 1,00 €.'))),
+    p('Si no sale, revisa la dirección, que ponga POST y que cada campo esté dentro del anterior.'),
     ...((state.settings.shops || []).length ? [
       title('Nombres que has cambiado'),
       el('div', { class: 'card list-group' }, state.settings.shops.map((x) => el('div', { class: 'row pay-alias' },
