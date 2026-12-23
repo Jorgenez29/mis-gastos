@@ -6,7 +6,7 @@
  * Importes en céntimos (enteros) para evitar errores de redondeo.
  * ========================================================= */
 
-const APP_VERSION = '44'; // el mismo número que CACHE en sw.js
+const APP_VERSION = '45'; // el mismo número que CACHE en sw.js
 const STORAGE_KEY = 'gastos-app-v1';
 
 /* Perfiles: cada uno con sus propios datos. Jorge conserva la clave original (los datos ya existentes). */
@@ -46,6 +46,7 @@ const CATEGORIES = {
     { id: 'flexible', name: 'Retribución flexible', icon: '🎫', color: '#ff9f0a' },
     { id: 'extra', name: 'Extra', icon: '💰', color: '#30b0c7' },
     { id: 'inversiones', name: 'Inversiones', icon: '📊', color: '#5856d6' },
+    { id: 'regalos-ing', name: 'Regalos', icon: '🎁', color: '#f43f5e' }, // los recibidos; los que se hacen son 'regalos'
     { id: 'otros-ing', name: 'Otros', icon: '📥', color: '#8e8e93' },
   ],
 };
