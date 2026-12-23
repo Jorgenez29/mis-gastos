@@ -515,6 +515,10 @@ function emptyState(faces, icon, title, text) {
 
 /* Iconos de línea para lo que se pinta desde el código */
 const ICON_PATHS = {
+  card: 'M5.5 5.5h13a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2zM3.5 10h17M7 14.5h4',
+  down: 'M7 10l5 5 5-5',
+  more: 'M5.5 12h.01M12 12h.01M18.5 12h.01',
+  pencil: 'M5 19l1-4L16.500 4.500l3 3L9 18zM14 7l3 3',
   back: 'M14.5 5.5L8 12l6.5 6.5',
   check: 'M5 12.5l4.5 4.5L19 7.5',
   close: 'M6.5 6.5l11 11M17.5 6.5l-11 11',

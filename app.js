@@ -6,7 +6,7 @@
  * Importes en céntimos (enteros) para evitar errores de redondeo.
  * ========================================================= */
 
-const APP_VERSION = '42'; // el mismo número que CACHE en sw.js
+const APP_VERSION = '43'; // el mismo número que CACHE en sw.js
 const STORAGE_KEY = 'gastos-app-v1';
 
 /* Perfiles: cada uno con sus propios datos. Jorge conserva la clave original (los datos ya existentes). */
@@ -305,6 +305,11 @@ function normalize(data) {
   const st = data.settings || {};
   if (typeof st.currency === 'string' && /^[A-Z]{3}$/.test(st.currency)) s.settings.currency = st.currency;
   if (Number.isInteger(st.budget) && st.budget >= 0) s.settings.budget = st.budget;
+  // Nombres puestos a los comercios de las compras con tarjeta (payments.js)
+  const shops = (Array.isArray(st.shops) ? st.shops : [])
+    .filter((x) => x && typeof x.raw === 'string' && x.raw.trim() && typeof x.name === 'string' && x.name.trim())
+    .map((x) => ({ raw: x.raw.slice(0, 60), name: x.name.slice(0, 60) }));
+  if (shops.length) s.settings.shops = shops;
 
   s.transactions = data.transactions
     .filter(
@@ -327,6 +332,7 @@ function normalize(data) {
       investmentId: t.investmentId ? String(t.investmentId) : undefined,
       recurringId: t.recurringId ? String(t.recurringId) : undefined,
       sharedId: t.sharedId ? String(t.sharedId) : undefined,
+      shop: t.shop ? String(t.shop).slice(0, 60) : undefined, // comercio de una compra con tarjeta (payments.js)
     }));
 
   s.investments = (Array.isArray(data.investments) ? data.investments : [])
@@ -475,6 +481,7 @@ const view = {
   ruleMode: false, // "Repetir cada mes" activado en la hoja
   editingRuleId: null, // fijo que se edita
   editingSharedId: null, // gasto compartido que se modifica (propuesta al otro)
+  pay: null, // compra con tarjeta de la que sale el gasto nuevo
   buyOrder: [], // compra: los dos últimos campos escritos (qty, price, total); el tercero se calcula
 };
 
@@ -697,7 +704,24 @@ async function setPin(p, pin) {
 
 /* ---------- Pantalla de bloqueo ---------- */
 // touched: ya se ha tocado el teclado desde que se ve esta pantalla
-const lockState = { pick: null, pin: '', busy: false, fails: 0, blockedUntil: 0, touched: false };
+const lockState = { pick: null, pin: '', busy: false, touched: false };
+
+/* Fallos seguidos del PIN. Se guardan en el iPhone: si no, bastaría con cerrar la app para saltarse la espera. */
+const FAILS_KEY = 'gastos-pin-fallos';
+const PIN_WAITS = [30, 60, 300, 900]; // segundos, cada 5 fallos; después, siempre la última
+function pinFails() {
+  try { return { n: 0, until: 0, ...JSON.parse(localStorage.getItem(FAILS_KEY)) }; } catch { return { n: 0, until: 0 }; }
+}
+/** Segundos que quedan de espera (nunca más de la máxima, aunque se cambie la hora del iPhone). */
+const pinWait = () => Math.min(PIN_WAITS[PIN_WAITS.length - 1], Math.max(0, Math.ceil((pinFails().until - Date.now()) / 1000)));
+/** Apunta un fallo. Devuelve los segundos que toca esperar (0 si aún se puede probar). */
+function addPinFail() {
+  const n = pinFails().n + 1;
+  const wait = n % 5 ? 0 : PIN_WAITS[Math.min(n / 5, PIN_WAITS.length) - 1];
+  try { localStorage.setItem(FAILS_KEY, JSON.stringify({ n, until: wait ? Date.now() + wait * 1000 : 0 })); } catch (e) { console.warn('Sin espacio', e); }
+  return wait;
+}
+const waitText = (s) => (s < 60 ? `${s} segundos` : s <= 60 ? '1 minuto' : `${Math.ceil(s / 60)} minutos`);
 
 /** Elegir perfil. Con { link: true } es para unir la cuenta de la nube a un perfil (solo la primera vez). */
 function showLockChoose({ link = false } = {}) {
@@ -752,8 +776,8 @@ async function pinKey(k) {
   if (!lockState.pick || lockState.busy) return;
   lockState.touched = true;
   if (k === 'del') { lockState.pin = lockState.pin.slice(0, -1); drawPinDots(); return; }
-  const wait = Math.ceil((lockState.blockedUntil - Date.now()) / 1000);
-  if (wait > 0) { setLockMsg(`Demasiados intentos. Espera ${wait} s.`, true); return; } // que se vea por qué no entra la cifra
+  const wait = pinWait();
+  if (wait > 0) { setLockMsg(`Demasiados intentos. Espera ${waitText(wait)}.`, true); return; } // que se vea por qué no entra la cifra
   if (lockState.pin.length >= PIN_LEN) return;
   if (!lockState.pin) { // empieza otro intento: fuera el aviso del anterior
     $('#pinDots').classList.remove('shake');
@@ -767,12 +791,12 @@ async function pinKey(k) {
   const ok = await verifyPin(lockState.pick, lockState.pin);
   lockState.busy = false;
   if (ok) {
-    lockState.fails = 0;
+    localStorage.removeItem(FAILS_KEY);
     mascotMood($('#lockWho .mascot'), 'happy');
     unlock(lockState.pick);
     return;
   }
-  lockState.fails++;
+  const wrong = addPinFail();
   lockState.pin = '';
   const dots = $('#pinDots');
   dots.classList.remove('shake');
@@ -780,12 +804,9 @@ async function pinKey(k) {
   dots.classList.add('shake');
   mascotMood($('#lockWho .mascot'), 'sad');
   setTimeout(() => { if (!lockState.pin) dots.classList.remove('shake'); drawPinDots(); }, 450);
-  if (lockState.fails >= 5) {
-    // Tras 5 intentos fallidos, espera de 30 segundos
-    lockState.blockedUntil = Date.now() + 30000;
-    lockState.fails = 0;
-    setLockMsg('Demasiados intentos. Espera 30 segundos.', true);
-    setTimeout(() => { if (lockState.pick) setLockMsg('Introduce tu contraseña'); }, 30000);
+  if (wrong) {
+    setLockMsg(`Demasiados intentos. Espera ${waitText(wrong)}.`, true);
+    setTimeout(() => { if (lockState.pick && !pinWait()) setLockMsg('Introduce tu contraseña'); }, wrong * 1000 + 50);
   } else {
     setLockMsg('Contraseña incorrecta', true);
   }
@@ -824,8 +845,10 @@ function unlock(p) {
   playEnter();
   render();
   window.scrollTo(0, 0);
-  // Si el otro perfil le ha enviado gastos compartidos, se le muestran nada más entrar
-  if (myNotifications().actions.length) openNotifs();
+  payEnter();
+  // Si hay compras con tarjeta por confirmar o gastos compartidos del otro, se muestran nada más entrar
+  renderBell();
+  if (pays.list.length || myNotifications().actions.length) openNotifs();
   setTimeout(warmSheet, 900);
   // Con la nube: se conecta y trae lo último (mientras, se ve lo guardado en el iPhone)
   if (cloudMode() && cloud.user && linkedProfile() === p) cloudStart();
@@ -838,7 +861,10 @@ function lock() {
   cloudStop();
   if (!$('#backdrop').hidden) closeSheet();
   closeNotifs(false);
+  closePaySetup();
+  closeSecurity();
   closeSearch(true);
+  payLeave();
   profile = null;
   view.tab = 'list';
   state = defaultState();
@@ -863,7 +889,9 @@ async function changePin(ev) {
   if (!(await verifyPin(profile, oldPin))) return err('La contraseña actual no es correcta.');
   if (!/^\d{4}$/.test(n1)) return err('La nueva contraseña debe tener 4 cifras.');
   if (n1 !== n2) return err('Las dos contraseñas nuevas no coinciden.');
+  if (n1 === DEFAULT_PIN) return err('Esa es la inicial y la conoce cualquiera. Elige otra.');
   await setPin(profile, n1);
+  renderSecurityRow();
   for (const id of ['#pinOld', '#pinNew', '#pinNew2']) $(id).value = '';
   $('#pinForm').hidden = true;
   $('#pinError').hidden = true;
@@ -968,22 +996,25 @@ function syncShared() {
   if (!profile) return 0;
   const me = profile.id;
   let changed = 0;
+  // El movimiento de ese compartido. Una compra con tarjeta que se deshace y se vuelve a añadir repite id:
+  // sin mirar también sharedId, el compartido anterior (cancelado) borraría el gasto nuevo.
+  const isTx = (i, id) => (x) => x.id === id && x.sharedId === i.id;
   for (const i of shared.items) {
     if (i.kind !== 'expense') continue;
     if (i.to === me && i.status === 'accepted' && !i.toTxId && i.partnerAmount > 0) { addMyShare(i); changed++; continue; }
     if (i.from === me && i.status === 'rejected' && !i.fullApplied) {
-      const t = state.transactions.find((x) => x.id === i.fromTxId);
+      const t = state.transactions.find(isTx(i, i.fromTxId));
       if (t) t.amount = i.total; // no lo acepta: el gasto entero es mío
       i.fullApplied = true;
       changed++;
     }
     const myTx = i.from === me ? i.fromTxId : i.toTxId;
-    if (i.status === 'cancelled' && myTx && state.transactions.some((x) => x.id === myTx)) {
-      state.transactions = state.transactions.filter((x) => x.id !== myTx);
+    if (i.status === 'cancelled' && myTx && state.transactions.some(isTx(i, myTx))) {
+      state.transactions = state.transactions.filter((x) => !isTx(i, myTx)(x));
       changed++;
     }
     // Cambios aceptados: mi movimiento se ajusta a lo acordado
-    const t = isLive(i) && myTx && state.transactions.find((x) => x.id === myTx);
+    const t = isLive(i) && myTx && state.transactions.find(isTx(i, myTx));
     if (t) {
       const want = {
         amount: i.from === me ? i.total - i.partnerAmount : i.partnerAmount,
@@ -1151,7 +1182,7 @@ function infoText(i) {
 
 function renderBell() {
   const { actions, infos } = myNotifications();
-  const n = actions.length + infos.length;
+  const n = actions.length + infos.length + pays.list.length;
   $$('[data-bell]').forEach((b) => {
     b.hidden = !profile;
     b.replaceChildren(...[
@@ -1199,9 +1230,20 @@ const EVENT_ICONS = {
   accepted: '✅', rejected: '❌', cancelled: '🗑️', auto: '🔁', created: '💸', 'modify-accepted': '✏️', 'modify-rejected': '↩️',
 };
 
+/** Cabecera del panel: si solo hay compras con tarjeta, el título ya dice cuántas. */
+function notifHead(actions, infos) {
+  const n = pays.list.length, only = n > 0 && !actions.length && !infos.length;
+  const buys = n === 1 ? '1 compra nueva' : n ? `${n} compras nuevas` : '';
+  $('#notifTitle').textContent = only ? buys : 'Notificaciones';
+  payUndoButton();
+  return { only, buys };
+}
 function renderNotifs() {
+  if ($('#notifList').contains(document.activeElement) && document.activeElement.matches('input')) return; // se está escribiendo: al terminar se repinta
   const { actions, infos } = myNotifications();
   const nodes = [];
+  const { only, buys } = notifHead(actions, infos);
+  if (buys) nodes.push(...(only ? [] : [el('h2', { class: 'section-title' }, buys)]), el('div', { class: 'pay-list' }, pays.list.map(payCard)));
   if (actions.length) {
     nodes.push(el('h2', { class: 'section-title' }, 'Por responder'),
       ...actions.map((i) => (i.proposal && i.proposal.by !== profile.id ? proposalCard(i) : notifCard(i))));
@@ -2427,6 +2469,8 @@ function renderSettings() {
   $('#currencySelect').value = state.settings.currency;
   $('#lockBtn .set-text').textContent = cloudMode() ? 'Bloquear la app' : 'Cerrar sesión y cambiar de perfil';
   renderSyncStatus();
+  renderPayStatus();
+  renderSecurityRow();
   $('#dataNote').textContent = (cloudMode()
     ? 'Tus datos se guardan en este dispositivo y en tu cuenta de la nube.'
     : 'Los datos se guardan solo en este dispositivo.') +
@@ -3605,6 +3649,7 @@ function resetSheet() {
   view.editingRuleId = null;
   view.buyOrder = [];
   view.editingSharedId = null;
+  view.pay = null;
   view.ruleAmountOnly = true; // las inversiones mensuales nuevas son aportaciones (solo importe)
   view.sharePct = HALF; // siempre a medias, salvo que se cambie
   view.catsOpen = false;
@@ -3661,24 +3706,26 @@ function removeWithUndo(message, removed) {
   });
 }
 
-/** Aviso de unos segundos con el botón «Deshacer». */
-function showUndo(message, undo) {
+/** Aviso de unos segundos con el botón «Deshacer». over: se ve también por encima de un panel abierto. */
+function showUndo(message, undo, ms = UNDO_MS) {
   clearTimeout(undoTimer);
   $('#undoToast').replaceChildren(el('span', {}, message), el('button', { type: 'button', onclick: () => { hideUndo(); undo(); } }, 'Deshacer'));
   $('#undoToast').hidden = false;
-  undoTimer = setTimeout(hideUndo, UNDO_MS);
+  undoTimer = setTimeout(hideUndo, ms);
 }
 
-function openSheet(tx = null) {
+/** preset: datos con los que empieza un gasto nuevo { amount, date, note, category, share, info }. */
+function openSheet(tx = null, preset = null) {
   const linked = tx && tx.sharedId && sharedById(tx.sharedId);
   if (isLive(linked)) return openSharedItem(linked);
   resetSheet();
   view.editingId = tx ? tx.id : null;
-  view.formCat = tx ? tx.category : catsByUse('expense')[0].id; // la más usada
+  view.formCat = tx ? tx.category : (preset && preset.category) || catsByUse('expense')[0].id; // la más usada
   $('#sheetTitle').textContent = tx ? 'Editar movimiento' : 'Nuevo';
-  $('#amountInput').value = tx ? centsToInput(tx.amount) : '';
-  $('#dateInput').value = tx ? tx.date : defaultDate();
-  $('#noteInput').value = tx ? tx.note : '';
+  const from = tx || preset;
+  $('#amountInput').value = from && from.amount ? centsToInput(from.amount) : '';
+  $('#dateInput').value = from ? from.date : defaultDate();
+  $('#noteInput').value = from ? from.note : '';
   $('#deleteBtn').hidden = !tx;
   $('#deleteBtn').textContent = 'Eliminar movimiento';
   // Un gasto/ingreso existente no se puede convertir en inversión
@@ -3690,9 +3737,14 @@ function openSheet(tx = null) {
       : 'Apuntado automáticamente por un fijo que ya no existe.';
     $('#invInfo').hidden = false;
   }
+  if (preset && preset.share) $('#shareToggle').checked = true;
+  if (preset && preset.info) {
+    $('#invInfo').textContent = preset.info;
+    $('#invInfo').hidden = false;
+  }
   setFormType(tx ? tx.type : 'expense');
   if (view.readOnly) setSheetDisabled(true);
-  view.amountFresh = !!tx;
+  view.amountFresh = !!(from && from.amount);
   updateQuickUI();
   openBackdrop();
   $('#txForm').scrollTop = 0;
@@ -3853,6 +3905,21 @@ async function submitForm(ev) {
   try { await saveForm(); } finally { saving = false; }
 }
 
+/** Apunta un movimiento nuevo. Con pct, compartido: aquí va mi parte y al otro le llega la suya para aceptarla. */
+function addTx(data, pct = null) {
+  const tx = { id: uid(), createdAt: Date.now(), ...data };
+  if (pct != null) {
+    const { mine, partner } = splitBy(data.amount, pct);
+    tx.amount = mine;
+    tx.sharedId = newSharedItem({
+      kind: 'expense', total: data.amount, partnerAmount: partner, partnerPct: pct, category: data.category, date: data.date, note: data.note, fromTxId: tx.id,
+    }).id;
+    saveShared();
+  }
+  state.transactions.push(tx);
+  return tx;
+}
+
 async function saveForm() {
   if (view.editingSharedId) {
     let result = false;
@@ -3874,9 +3941,12 @@ async function saveForm() {
     const action = () => { ok = saveRule(note); if (ok) save(); };
     if (touchesShared) await withSharedGuard(action); else action();
     if (!ok) return;
+    const paid = view.pay;
+    if (paid) payDone(paid);
     closeSheet(true);
     render();
     showFlashed();
+    if (paid) payNext();
     return;
   }
   const date = $('#dateInput').value;
@@ -3894,27 +3964,21 @@ async function saveForm() {
       if (t) Object.assign(t, data);
       flash(view.editingId);
     } else {
-      const tx = { id: uid(), createdAt: Date.now(), ...data };
-      if (data.type === 'expense' && $('#shareToggle').checked) {
-        // Se apunta mi parte; la otra queda pendiente de que el otro perfil la acepte
-        const { mine, partner } = splitBy(amount, view.sharePct);
-        tx.amount = mine;
-        const item = newSharedItem({
-          kind: 'expense', total: amount, partnerAmount: partner, partnerPct: view.sharePct, category: data.category, date, note, fromTxId: tx.id,
-        });
-        tx.sharedId = item.id;
-        saveShared();
-      }
-      state.transactions.push(tx);
+      if (view.pay) data.id = payTxId(view.pay);
+      if (view.pay && view.pay.shop && data.type === 'expense') data.shop = view.pay.shop;
+      const tx = addTx(data, data.type === 'expense' && $('#shareToggle').checked ? view.sharePct : null);
       flash(tx.id, tx.sharedId);
     }
   }
   save();
   view.month = date.slice(0, 7); // muestra el mes de lo que se acaba de guardar
   if (view.formType === 'investment') view.invOpen = true; // las inversiones del mes van plegadas
+  const paid = view.pay;
+  if (paid) payDone(paid);
   closeSheet(true);
   render();
   showFlashed();
+  if (paid) payNext();
 }
 
 function saveBuy(date, note) {
@@ -4200,7 +4264,8 @@ async function shareOrDownload(filename, content, mime) {
 
 function exportCsv() {
   if (!state.transactions.length && !state.investments.length) return appAlert('Añade algún movimiento o inversión primero.', 'No hay datos para exportar');
-  const q = (s) => `"${String(s).replace(/"/g, '""')}"`;
+  // Con el apóstrofo, Excel no toma por fórmula un texto que empiece por = + - @ (los comercios vienen de fuera)
+  const q = (s) => `"${String(s).replace(/^(?=[=+\-@\t\r])/, "'").replace(/"/g, '""')}"`;
   const num = (c) => (c / 100).toFixed(2).replace('.', ',');
   const lines = ['Fecha;Tipo;Categoría;Importe;Nota'];
   const sorted = [...state.transactions].sort((a, b) => a.date.localeCompare(b.date));
@@ -4622,6 +4687,8 @@ function bindEvents() {
   dragToClose($('#backdrop'), closeSheet);
   dragToClose($('#notifBackdrop'), () => closeNotifs());
   dragToClose($('#searchBackdrop'), () => closeSearch());
+  dragToClose($('#payBackdrop'), closePaySetup);
+  dragToClose($('#secBackdrop'), closeSecurity);
   $('#prevYear').addEventListener('click', () => goMonth(shiftMonth(view.month, -12)));
   $$('#yearSeg button').forEach((b) =>
     b.addEventListener('click', () => {
@@ -4684,6 +4751,14 @@ function bindEvents() {
   });
   $$('[data-bell]').forEach((b) => b.addEventListener('click', openNotifs));
   $('#notifClose').addEventListener('click', () => closeNotifs());
+  $('#payOpen').addEventListener('click', openPaySetup);
+  $('#payUndo').addEventListener('click', payUndo);
+  $('#payToggle').addEventListener('change', (e) => paySwitch(e.target.checked));
+  $('#payClose').addEventListener('click', closePaySetup);
+  $('#secOpen').addEventListener('click', openSecurity);
+  $('#secClose').addEventListener('click', closeSecurity);
+  $('#secBackdrop').addEventListener('click', (e) => { if (e.target.id === 'secBackdrop') closeSecurity(); });
+  $('#payBackdrop').addEventListener('click', (e) => { if (e.target.id === 'payBackdrop') closePaySetup(); });
   $('#notifBackdrop').addEventListener('click', (e) => { if (e.target.id === 'notifBackdrop') closeNotifs(); });
   // Cambiar de perfil = cerrar sesión (el otro perfil pide su contraseña)
   $$('[data-profile-btn]').forEach((b) => b.addEventListener('click', lock));

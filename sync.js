@@ -96,12 +96,13 @@ function onCloudAuthKnown() {
   if (!cloudMode()) return; // mientras tanto se ha elegido usar la app sin nube
   if (profile) {
     // Ya dentro (entró con el PIN y los datos del iPhone): se conecta ahora
-    if (cloud.user && linkedProfile() === profile) cloudStart();
+    if (cloud.user && linkedProfile() === profile) { cloudStart(); payWatch(); }
     else if (cloud.authKnown && !cloud.user) lock(); // la sesión de la nube se cerró
     renderSyncStatus();
     return;
   }
   showLockStart();
+  payEarly();
 }
 
 /** Qué pantalla mostrar al bloquear o arrancar. */
@@ -214,17 +215,21 @@ async function cloudSignOut() {
     return appAlert('Hay cambios hechos en este dispositivo que aún no se han subido a la nube. Conéctate a internet, espera a que ponga «Sincronizado» e inténtalo de nuevo.', 'Quedan cambios por subir');
   }
   const ok = await appConfirm(
-    'Tus datos siguen guardados en la nube. Se borrará la copia de este iPhone y, para volver a usar la app aquí, tendrás que iniciar sesión otra vez.',
+    'Tus datos siguen guardados en la nube. Se borrará todo lo guardado en este iPhone y, para volver a usar la app aquí, tendrás que iniciar sesión otra vez.',
     { title: '¿Cerrar sesión en este iPhone?', ok: 'Cerrar sesión', danger: true });
   if (!ok) return;
   const key = profile && profile.key;
   cloudStop();
   setCloudLink(null);
-  if (key) localStorage.removeItem(key);
+  if (key) {
+    for (const end of ['', '-compras', '-sin-subir', '-antes-de-la-nube']) localStorage.removeItem(key + end);
+    for (const k of Object.keys(localStorage)) if (k.startsWith(`${key}-corrupt-`)) localStorage.removeItem(k);
+  }
   localStorage.removeItem(SHARED_KEY);
   try { await cloud.backend.signOut(); } catch (e) { /* sin conexión: se cierra igualmente en el iPhone */ }
   cloud.user = null;
   lock();
+  location.reload(); // la conexión con Firebase se ha cerrado para poder borrar su copia
 }
 
 /* ---------- Sincronización de datos ---------- */
@@ -462,7 +467,7 @@ function afterRemoteChange() {
   cloudPushNow();
   render();
   if (!$('#notifBackdrop').hidden) renderNotifs();
-  else if (hasNewNotifs() && $('#backdrop').hidden && !document.querySelector('.dialog-backdrop:not(.ghost)')) openNotifs();
+  else if (hasNewNotifs() && $('#backdrop').hidden && $('#payBackdrop').hidden && $('#secBackdrop').hidden && !document.querySelector('.dialog-backdrop:not(.ghost)')) openNotifs();
 }
 
 /** Claves de los avisos pendientes: cambian si llega uno nuevo (o un evento nuevo en uno que ya estaba). */
@@ -487,6 +492,7 @@ function hasNewNotifs() {
  */
 function cloudResume() {
   if (!profile || !cloud.user || !cloud.backend) return;
+  payWatch(); // puede haber compras nuevas
   if (!cloud.live || cloud.broken) { cloudStart(); return; }
   if (cloud.hold || !navigator.onLine || !cloud.backend.reconnect) return;
   cloud.backend.reconnect().catch((e) => console.warn('No se pudo reconectar', e));
@@ -503,7 +509,7 @@ function cloudGoLive() {
   render();
   cloud.knownNotifs = notifKeys();
   if (!$('#notifBackdrop').hidden) renderNotifs(); // con los datos recién llegados
-  else if (myNotifications().actions.length && $('#backdrop').hidden) openNotifs();
+  else if (myNotifications().actions.length && $('#backdrop').hidden && $('#payBackdrop').hidden && $('#secBackdrop').hidden) openNotifs();
 }
 
 function diffOps(ops, path, map, list) {

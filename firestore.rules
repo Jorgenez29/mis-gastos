@@ -9,6 +9,9 @@ rules_version = '2';
 //   Importante: desactiva el registro de cuentas nuevas en
 //   Authentication › Configuración › Acciones de usuario (quita "Habilitar creación"),
 //   para que solo existan las cuentas de Jorge y Ana que crees tú.
+// - Buzón de compras con tarjeta (buzon/{clave}/compras/...): el atajo del iPhone no inicia sesión,
+//   así que cualquiera que sepa la clave (32 letras al azar) puede dejar una compra: un texto corto y
+//   nada más. Leerlas y borrarlas, solo el dueño del buzón. Las claves no se pueden listar.
 service cloud.firestore {
   match /databases/{database}/documents {
     match /users/{uid} {
@@ -19,6 +22,19 @@ service cloud.firestore {
     }
     match /shared/{id} {
       allow read, write: if request.auth != null;
+    }
+    match /buzon/{clave} {
+      allow create: if request.auth != null && clave.size() >= 32
+        && request.resource.data.keys().hasOnly(['uid']) && request.resource.data.uid == request.auth.uid;
+      allow get, delete: if request.auth != null && resource.data.uid == request.auth.uid;
+      match /compras/{id} {
+        allow create: if exists(/databases/$(database)/documents/buzon/$(clave))
+          && request.resource.data.keys().hasOnly(['compra'])
+          && request.resource.data.compra is string
+          && request.resource.data.compra.size() > 0 && request.resource.data.compra.size() <= 300;
+        allow read, delete: if request.auth != null
+          && get(/databases/$(database)/documents/buzon/$(clave)).data.uid == request.auth.uid;
+      }
     }
   }
 }

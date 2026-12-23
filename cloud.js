@@ -23,6 +23,8 @@ const FIREBASE_BASE = `https://www.gstatic.com/firebasejs/${FIREBASE_VERSION}`;
       localCache: fs.persistentLocalCache({ tabManager: fs.persistentMultipleTabManager() }),
     });
     const ref = (path) => fs.doc(db, path);
+    // Buzón de compras con tarjeta: por la dirección web de Firestore, que es la que usa el atajo del iPhone
+    const inboxUrl = (key) => `https://firestore.googleapis.com/v1/projects/${cfg.projectId}/databases/(default)/documents/buzon/${key}/compras`;
     // Cambio campo a campo: CLOUD_DELETE borra el campo; "seen.ana" toca solo esa parte
     const fields = (f) => {
       const out = {};
@@ -38,7 +40,12 @@ const FIREBASE_BASE = `https://www.gstatic.com/firebasejs/${FIREBASE_VERSION}`;
     window.CloudBackend = {
       onAuth: (cb) => authMod.onAuthStateChanged(auth, (u) => cb(u ? { uid: u.uid, email: u.email } : null)),
       signIn: async (email, password) => { await authMod.signInWithEmailAndPassword(auth, email, password); },
-      signOut: () => authMod.signOut(auth),
+      /** Cierra la sesión y borra la copia que Firebase guarda para funcionar sin conexión. Después hay que recargar. */
+      async signOut() {
+        await authMod.signOut(auth);
+        await fs.terminate(db);
+        await fs.clearIndexedDbPersistence(db);
+      },
       /** Corta y vuelve a abrir la conexión: iOS la deja colgada tras estar en segundo plano. */
       async reconnect() { await fs.disableNetwork(db); await fs.enableNetwork(db); },
       async getDoc(path) {
@@ -46,6 +53,25 @@ const FIREBASE_BASE = `https://www.gstatic.com/firebasejs/${FIREBASE_VERSION}`;
         return snap.exists() ? snap.data() : null;
       },
       setDoc: (path, data) => fs.setDoc(ref(path), data),
+      inboxUrl,
+      /** Compras del buzón: [{ id, at, text }]. Así se sabe también cuándo llegó cada una, que la librería no lo dice. */
+      async inboxList(key) {
+        const out = [];
+        let page = '';
+        do {
+          const token = await auth.currentUser.getIdToken();
+          const res = await fetch(`${inboxUrl(key)}?pageSize=100${page ? `&pageToken=${encodeURIComponent(page)}` : ''}`,
+            { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' });
+          if (!res.ok) throw new Error(`buzón: ${res.status}`);
+          const data = await res.json();
+          for (const d of data.documents || []) {
+            const { compra } = d.fields || {};
+            out.push({ id: d.name.split('/').pop(), at: Date.parse(d.createTime), text: (compra && compra.stringValue) || '' });
+          }
+          page = data.nextPageToken || '';
+        } while (page && out.length < 500);
+        return out;
+      },
       subscribe: (path, cb, onError) =>
         fs.onSnapshot(fs.collection(db, path), (snap) => cb(snap.docs.map((d) => d.data())), onError),
       subscribeDoc: (path, cb, onError) =>

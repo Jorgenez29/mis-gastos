@@ -16,6 +16,7 @@ App web instalable para registrar gastos e ingresos. Funciona sin conexión y gu
 - Fijos (pestaña ↻): gastos, ingresos e inversiones que se apuntan solos cada mes (ver abajo)
 - Dos perfiles, Jorge y Ana, cada uno con sus propios datos (ver abajo)
 - Gastos compartidos (a medias o con otro porcentaje) entre Jorge y Ana, con notificaciones y balance de deudas (ver abajo)
+- Compras pagadas con el iPhone: llegan solas a la app y solo hay que confirmarlas (ver abajo)
 - Exportar a Excel (CSV) y copia de seguridad / restauración (JSON)
 
 ## Buscador de inversiones y logos
@@ -72,6 +73,32 @@ App web instalable para registrar gastos e ingresos. Funciona sin conexión y gu
   necesita la aceptación del otro. Si lo rechaza, el fijo vuelve a lo acordado.
 - Se guardan en `gastos-shared` (visible para los dos perfiles); los datos privados de cada perfil solo se
   modifican cuando ese perfil entra. Todo vive en el mismo dispositivo: no hay sincronización entre móviles.
+
+## Compras con la tarjeta (atajo del iPhone)
+- Una web no puede leer la Cartera, pero Atajos sí se entera de cada pago. Una automatización («Al usar Cualquier
+  tarjeta») manda `Importe` + `Comercio` a un buzón de Firestore y la app (`payments.js`) lo recoge al abrirse.
+- Las compras salen en la campana y se abren solas al entrar, cada una en una tarjeta del color de su categoría. En la
+  propia tarjeta se elige la categoría, se comparte a medias con el otro perfil y se **añade** o **descarta**; «···» abre
+  el formulario (fecha, nota, otro reparto). Nada se apunta solo: el atajo también salta con pagos rechazados.
+- Si ya hay un gasto del mismo importe ese día (o el de al lado), sale una advertencia: **Descartar** o **Añadir igualmente**.
+- La categoría se propone según lo que se puso antes con ese comercio (o en gastos cuya nota lo menciona).
+- Nombres raros: con el lápiz se cambia el nombre y se recuerda en `settings.shops` (`[{ raw, name }]`). Vale aunque cambien
+  los números del nombre original si quedan al menos 8 letras. Se pueden quitar en Ajustes › Compras con la tarjeta.
+- Viene **apagado**: se enciende con el interruptor de Ajustes › Compras con la tarjeta. Al apagarlo se borra el buzón pero se
+  guarda la clave, así que al encenderlo sirve el mismo atajo. «Cambiar la dirección» crea otra clave.
+- Se configura en Ajustes › Compras con la tarjeta, que explica los pasos. Cada uno en su iPhone, con su dirección.
+- Buzón: `buzon/{clave}/compras/{id} = { compra: "8,73 €Froiz" }`. El atajo no inicia sesión: la clave (32 letras al
+  azar, guardada en `users/{uid}/meta/compras`) permite dejar compras, pero no leer ni borrar nada.
+- **Hay que publicar `firestore.rules`** en la consola de Firebase (Firestore Database › Reglas) antes de activarlo.
+- `icons/automatizacion.webp` es la captura de la guía.
+
+## Seguridad
+
+- Ajustes › Seguridad (`security.js`) explica cómo se protegen los datos, los puntos débiles y qué hacer si se pierde el
+  iPhone. Es texto fijo: si cambian las reglas, el PIN, los servicios externos o lo que se guarda, hay que actualizarlo.
+- PIN: cada 5 fallos seguidos hay que esperar 30 s, 1, 5 y 15 min. Se guarda en `gastos-pin-fallos`, así que cerrar la app no lo evita.
+- «Cerrar sesión en este iPhone» borra los datos locales y también la caché de Firestore (IndexedDB).
+- En el CSV, los textos que empiezan por `=`, `+`, `-` o `@` llevan un apóstrofo delante para que Excel no los tome por fórmulas.
 
 ## Probar en el PC
 ```
