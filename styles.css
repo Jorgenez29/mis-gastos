@@ -1637,7 +1637,6 @@ html, body { touch-action: pan-x pan-y; }
 @keyframes ghost-fade { to { opacity: 0; } }
 @keyframes ghost-down { from { transform: translateY(var(--drag, 0px)); } to { transform: translateY(100%); } }
 @keyframes ghost-shrink { to { transform: scale(.94); } }
-@keyframes ghost-unlock { to { opacity: 0; transform: scale(1.08); } }
 
 /* Entrada de cada pantalla: solo al navegar, en cascada */
 :root[data-enter="right"] { --dx: 26px; --dy: 0px; }
@@ -1820,3 +1819,416 @@ button.set-row::after { content: ""; flex: none; width: 7px; height: 7px; margin
 .mini-tx.waiting { background: color-mix(in srgb, var(--wait) 12%, var(--card)); box-shadow: inset 0 0 0 2px var(--wait), 0 4px 14px color-mix(in srgb, var(--wait) 24%, transparent); }
 .mini-tx .wait-tag { padding: 3px 9px; font-size: 11px; }
 .tab-btn:not(.active) { color: color-mix(in srgb, var(--text) 68%, var(--card)); } /* se leen bien sobre la barra teñida */
+
+/* ---------- Meter un gasto o ingreso: arriba, el color de la categoría; abajo, sin cajas ---------- */
+@property --cat { syntax: "<color>"; inherits: true; initial-value: #2577c4; }
+#txForm { --cat: #2470ba; transition: transform .3s var(--ease-out), --cat .35s ease-out; }
+:root[data-profile="ana"] #txForm { --cat: #6a3bd2; }
+.form-hero {
+  position: sticky; top: 0; z-index: 2; overflow: hidden; touch-action: none;
+  margin: 0 -16px 14px; padding-bottom: 8px; border-radius: 0 0 28px 28px; color: #fff;
+  background: linear-gradient(155deg, var(--cat), color-mix(in srgb, var(--cat) 72%, #000));
+}
+#txForm.quick:not(.cats-open) .form-hero { position: relative; }
+#txForm.is-shared .form-hero, #txForm.is-shared .numpad-save { background: var(--duo); }
+.hero-art { position: absolute; right: -16px; bottom: -14px; font-size: 128px; line-height: 1; opacity: .2; pointer-events: none; }
+.hero-art span { display: block; transform: rotate(-12deg); animation: art-in .45s var(--ease-spring); }
+@keyframes art-in { from { opacity: 0; transform: rotate(8deg) scale(.6); } }
+
+#txForm .sheet-header, #txForm.quick .sheet-header, #txForm.is-shared .sheet-header {
+  position: relative; display: grid; grid-template-columns: 36px 1fr minmax(36px, auto); align-items: center; gap: 0 8px;
+  margin: 0; padding: 17px 16px 0; background: none;
+}
+#txForm .sheet-header #cancelBtn { grid-area: 1 / 1; display: grid; place-items: center; width: 36px; min-width: 0; height: 36px; padding: 0; border-radius: 50%; }
+#txForm .sheet-header #cancelBtn .line-icon { width: 20px; height: 20px; }
+#txForm .sheet-header #saveBtn { grid-area: 1 / 3; min-width: 0; padding: 0 14px; font-size: 14.5px; color: #1b2534; }
+#txForm .sheet-header h3 { grid-area: 1 / 2; text-align: center; }
+#txForm #typeSeg:not([hidden]) ~ h3 { grid-area: 2 / 1 / 3 / -1; margin-top: 9px; font-size: 13px; font-weight: 600; opacity: .88; }
+/* En el rápido, Guardar está abajo; si sale el teclado de iOS, aquí arriba como un ✓ */
+#txForm.quick .sheet-header #saveBtn { width: 36px; padding: 0; border-radius: 50%; font-size: 0; }
+#txForm.quick .sheet-header #saveBtn::before { content: "✓"; font-size: 19px; }
+
+#txForm #typeSeg { grid-area: 1 / 2; justify-self: center; width: 100%; max-width: 260px; margin: 0; padding: 3px; gap: 0; border-radius: 19px; background: rgba(0, 0, 0, .22); --thumb: #fff; --thumb-glow: rgba(0, 0, 0, .2); --thumb-r: 16px; }
+#txForm #typeSeg button { min-width: 0; padding: 7px 0; border-radius: 16px; font-size: 14px; color: #fff; }
+#txForm #typeSeg button::before { content: none; }
+#txForm #typeSeg button.active[data-type] { color: #1b2534; background: #fff; box-shadow: none; }
+#txForm #typeSeg.has-thumb button.active[data-type] { background: none; }
+#txForm #typeSeg.has-thumb::before { top: 3px; bottom: 3px; }
+
+.amount-box { position: relative; display: flex; justify-content: center; align-items: baseline; gap: 8px; font-size: 58px; line-height: 65px; font-weight: 700; letter-spacing: -1.5px; font-variant-numeric: tabular-nums; }
+.amount-fit { position: relative; min-width: .6em; }
+#amountFit { white-space: pre; } /* lo que se ve; el campo de verdad va encima, transparente */
+#amountFit.blank { opacity: .6; }
+#amountFit.fresh { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 6px; text-decoration-color: rgba(255, 255, 255, .5); }
+#txForm .amount-fit .amount-input { position: absolute; inset: 0 -12px; width: calc(100% + 24px); padding: 0; font: inherit; letter-spacing: inherit; color: transparent; caret-color: #fff; }
+#txForm .amount-input::placeholder { color: transparent; }
+.amount-eur { font-size: .5em; line-height: 1; font-weight: 600; letter-spacing: 0; opacity: .8; }
+#amountPanel.long .amount-box { font-size: 44px; }
+
+#txForm.quick #noteCard { position: relative; margin: 0 16px 4px; background: none; box-shadow: none; }
+#txForm.quick #noteCard .row { min-height: 38px; padding: 0; }
+#txForm.quick #noteCard .row > span { display: none; }
+#txForm.quick #noteCard .row input { width: 100%; text-align: center; color: #fff; caret-color: #fff; font-size: 16px; padding: 7px 0; }
+#txForm.quick #noteCard .row input::placeholder { color: rgba(255, 255, 255, .82); opacity: 1; }
+#txForm .freq-row { position: relative; margin: 0 0 6px; }
+#txForm .freq-row::before { content: ""; flex: 0 1 20px; margin-right: -8px; } /* compensa el margen del borde difuminado: queda centrado */
+.freq-row > :first-child { margin-left: auto; }
+.freq-row > :last-child { margin-right: auto; }
+#txForm .freq-row .note-chip { background: rgba(255, 255, 255, .2); color: #fff; box-shadow: none; border: 0; padding: 7px 14px; font-weight: 600; }
+#txForm .freq-row .note-chip.active { background: #fff; color: #1b2534; }
+#txForm .freq-empty { color: rgba(255, 255, 255, .88); }
+
+#txForm .cat-grid { gap: 9px 4px; margin-bottom: 10px; }
+#txForm .cat-btn { padding: 3px 1px 0; gap: 6px; border: 0; background: none; color: color-mix(in srgb, var(--text) 78%, transparent); }
+#txForm .cat-btn .cat-icon { width: 46px; height: 46px; border-radius: 50%; font-size: 23px; background: color-mix(in srgb, var(--k, var(--muted)) 20%, var(--card)); transition: background .2s, transform .35s var(--ease-spring), box-shadow .2s; }
+#txForm .cat-btn.active { color: var(--text); font-weight: 700; }
+#txForm .cat-btn.active .cat-icon { background: var(--k); box-shadow: 0 0 0 2.5px var(--card), 0 0 0 4.5px var(--k); }
+#txForm .cat-btn.more .cat-icon { background: var(--fill); }
+
+.line-icon { flex: none; }
+#txForm .quick-row { justify-content: center; gap: 6px; margin-bottom: 6px; }
+#txForm .quick-chip { flex: 1 1 auto; padding: 9px 12px; border: 0; border-radius: 18px; background: color-mix(in srgb, var(--text) 8%, transparent); font-size: 13.5px; font-weight: 600; color: color-mix(in srgb, var(--text) 78%, transparent); }
+#txForm .quick-chip:has(.line-icon), #quickDateLabel { display: flex; align-items: center; justify-content: center; gap: 6px; }
+#txForm .quick-chip[hidden] { display: none; }
+#txForm .quick-chip .line-icon { width: 18px; height: 18px; }
+#txForm #quickDateChip, #txForm .quick-chip.active, #txForm #quickDay, #txForm #quickStart, #txForm #quickActive { color: var(--text); }
+#txForm .quick-chip.active { background: color-mix(in srgb, var(--cat) 24%, var(--card)); }
+#txForm.is-shared #quickShare { background: var(--duo); color: #fff; }
+#txForm #quickRow.tight .quick-chip { padding: 8px 7px; font-size: 12px; }
+#txForm #quickRow.tight .line-icon { display: none; }
+
+#txForm .numpad { background: inherit; border-top: 0; }
+#txForm .num-key { line-height: 1; background: var(--card); box-shadow: 0 1px 4px rgba(16, 24, 40, .07); font-size: 25px; border-radius: 16px; display: grid; place-items: center; }
+#txForm .num-key .line-icon { width: 27px; height: 27px; }
+#txForm .num-key:active { background: color-mix(in srgb, var(--cat) 30%, var(--card)); color: inherit; }
+#txForm .numpad-save { border-radius: 27px; background: linear-gradient(155deg, var(--cat), color-mix(in srgb, var(--cat) 84%, #000)); box-shadow: 0 4px 14px color-mix(in srgb, var(--cat) 38%, transparent); }
+#txForm.is-shared .numpad-save { background: var(--duo); box-shadow: 0 4px 14px rgba(91, 99, 211, .45); }
+@media (max-width: 359px) {
+  #txForm #typeSeg button { font-size: 11.5px; }
+  #txForm .sheet-header #saveBtn { padding: 0 9px; font-size: 13px; }
+  #txForm .quick-chip { padding: 8px 8px; font-size: 12.5px; }
+}
+@media (max-height: 700px) {
+  .form-hero { margin-bottom: 8px; padding-bottom: 4px; }
+  #txForm #typeSeg:not([hidden]) ~ h3 { margin-top: 4px; }
+  .amount-box { font-size: 42px; line-height: 47px; }
+  #amountPanel.long .amount-box { font-size: 36px; }
+  #txForm.quick #noteCard .row { min-height: 32px; }
+  #txForm.quick #noteCard .row input { padding: 4px 0; }
+  #txForm .cat-grid { gap: 5px 4px; margin-bottom: 6px; }
+  #txForm .cat-btn { gap: 4px; }
+  #txForm .cat-btn .cat-icon { width: 36px; height: 36px; font-size: 19px; }
+  #txForm .numpad-save { border-radius: 23px; }
+}
+
+#txForm #quickRow.crowd .line-icon { display: none; } /* con 4 o 5 botones, solo el texto */
+#txForm #quickRow.crowd .quick-chip { padding: 8px 9px; font-size: 13px; }
+#txForm #quickRow.crowd.tight { gap: 4px; }
+#txForm #quickRow.crowd.tight .quick-chip { padding: 8px 7px; font-size: 12px; }
+@media (max-width: 380px) { #txForm #quickRow.crowd .quick-chip { padding: 8px 6px; font-size: 12px; letter-spacing: -.2px; } }
+@media (max-width: 359px) { #txForm #quickRow { gap: 2px; } #txForm #quickRow.crowd .quick-chip { padding: 8px 4px; font-size: 11px; letter-spacing: -.3px; } }
+
+/* Detalles: la cifra que salta, el importe que tiembla si falta y el ✓ al guardar */
+.digit-in { display: inline-block; animation: digit-in .28s var(--ease-spring); }
+@keyframes digit-in { from { opacity: .2; transform: translateY(16px) scale(.7); } }
+.amount-box.shake { animation: shake-amount .42s ease-in-out; }
+@keyframes shake-amount { 15%, 55% { transform: translateX(-9px); } 35%, 75% { transform: translateX(9px); } 90% { transform: translateX(-3px); } }
+.backdrop.ghost.saved, .ghost.saved .sheet { animation-delay: .38s; }
+.ghost .digit-in, .ghost .hero-art span, .ghost .numpad-keys, .ghost #numpadPick > div { animation: none; } /* la copia que se cierra no repite las entradas */
+.ghost.saved #numpadSave .line-icon, .ghost.saved #saveBtn .line-icon { width: 30px; height: 30px; margin: 0 auto; stroke-width: 2.8; stroke-dasharray: 24; animation: draw .26s ease-out .04s backwards, pop .34s var(--ease-spring); }
+.ghost.saved #saveBtn::before { content: none !important; }
+.ghost.saved #saveBtn .line-icon { width: 22px; height: 22px; }
+@keyframes draw { from { stroke-dashoffset: 24; } }
+@media (prefers-reduced-motion: reduce) { .digit-in, .hero-art span, .amount-box.shake { animation: none; } }
+
+/* ---------- Añadir: en el centro de la barra de abajo, con tres pestañas a cada lado ---------- */
+:root { --fab: 58px; }
+.fab {
+  right: auto; left: 50%; width: var(--fab); height: var(--fab); margin-left: calc(var(--fab) / -2);
+  bottom: calc(var(--bar-gap) + (var(--tabbar-h) - var(--fab)) / 2 + 13px);
+  display: grid; place-items: center;
+  box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 17%, var(--card)), 0 8px 20px var(--hero-glow);
+}
+.fab .line-icon { width: 31px; height: 31px; stroke-width: 2.4; }
+.tab-btn:nth-child(3) { margin-right: var(--fab); }
+.tab-btn { min-width: 0; }
+.tab-btn > span:last-child { font-size: 9.5px; letter-spacing: -.35px; white-space: nowrap; }
+.tabbar::before { left: calc(4px + (100% - 8px - var(--fab)) / 6 * (var(--tab, 0) + .5) - 20px + var(--past, 0px)); width: 40px; }
+.tabbar:has(.tab-btn:nth-child(n+4).active) { --past: var(--fab); }
+@media (max-width: 374px) {
+  :root { --fab: 50px; }
+  .tab-btn > span:last-child { font-size: 8px; letter-spacing: -.4px; }
+  .tabbar::before { width: 34px; margin-left: 3px; }
+}
+
+/* La hoja sale del botón + como una gota de cristal y vuelve a él. La silueta la calcula motion.js (dropShape) */
+:where(:root) { --glass: rgba(255, 255, 255, .34); --glass-rim: rgba(255, 255, 255, .95); }
+@media (prefers-color-scheme: dark) { :where(:root:not([data-theme="light"])) { --glass: rgba(120, 130, 150, .2); --glass-rim: rgba(255, 255, 255, .5); } }
+:where(:root[data-theme="dark"]) { --glass: rgba(120, 130, 150, .2); --glass-rim: rgba(255, 255, 255, .5); }
+.sheet#txForm { position: relative; }
+.backdrop.drop { animation: drop-shade var(--drop-t) ease-out; } /* se oscurece el fondo, no la gota */
+.backdrop.drop .sheet { animation: drop-in var(--drop-t) linear; }
+.backdrop.drop .sheet > * { animation: drop-show var(--drop-t) ease-out; }
+.drop .sheet::before, .drop .sheet::after { /* brillo del borde del cristal: un filo y un halo hacia dentro */
+  content: ""; position: absolute; z-index: 5; left: 0; right: 0; top: var(--scroll, 0px); height: 100%; pointer-events: none; opacity: 0;
+  background: var(--glass-rim); animation: rim-out var(--drop-t) ease-out;
+}
+.drop .sheet::before { background: color-mix(in srgb, var(--glass-rim) 26%, transparent); }
+@keyframes drop-shade { from { background-color: transparent; } }
+@keyframes drop-show { 0%, 42% { opacity: 0; } }
+@keyframes rim-out { 0%, 50% { opacity: 1; } 85% { opacity: 0; } }
+@keyframes drop-in { /* al llegar arriba rebota un poco */
+  0% { opacity: 0; }
+  8% { opacity: 1; }
+  0%, 50% { background-color: var(--glass); -webkit-backdrop-filter: blur(16px) saturate(1.8) brightness(1.12); backdrop-filter: blur(16px) saturate(1.8) brightness(1.12); }
+  55% { transform: none; transform-origin: 50% 100%; animation-timing-function: ease-out; }
+  78% { transform: scaleY(1.016); transform-origin: 50% 100%; animation-timing-function: ease-in-out; }
+  100% { transform: none; transform-origin: 50% 100%; -webkit-backdrop-filter: blur(16px) saturate(1) brightness(1); backdrop-filter: blur(16px) saturate(1) brightness(1); }
+}
+.backdrop.ghost.drop { animation: drop-dim var(--drop-t) ease-in var(--late, 0s) both; }
+.backdrop.ghost.drop .sheet { animation: drop-out var(--drop-t) linear var(--late, 0s) both; }
+.backdrop.ghost.drop .sheet > * { animation: drop-hide var(--drop-t) ease-in var(--late, 0s) both; }
+.backdrop.ghost.drop .sheet::before, .backdrop.ghost.drop .sheet::after { animation: rim-in var(--drop-t) linear var(--late, 0s) both; }
+.ghost.saved { --late: .38s; }
+@keyframes drop-dim { to { background-color: transparent; } }
+@keyframes drop-hide { 55%, 100% { opacity: 0; } }
+@keyframes rim-in { 0%, 12% { opacity: 0; } 45%, 100% { opacity: 1; } }
+@keyframes drop-out {
+  0% { transform: translateY(var(--drag, 0px)); -webkit-backdrop-filter: blur(16px) saturate(1) brightness(1); backdrop-filter: blur(16px) saturate(1) brightness(1); animation-timing-function: ease-out; }
+  45%, 100% { background-color: var(--glass); -webkit-backdrop-filter: blur(16px) saturate(1.8) brightness(1.12); backdrop-filter: blur(16px) saturate(1.8) brightness(1.12); }
+  60% { transform: none; }
+  92% { opacity: 1; }
+  100% { transform: none; opacity: 0; }
+}
+.fab.plop { transform-origin: 50% 100%; animation: plop .5s ease-out; } /* la base no se mueve: solo cede y sube por arriba */
+@keyframes plop { 0% { transform: none; } 20% { transform: scale(1.08, .84); } 42% { transform: scale(.95, 1.12); } 64% { transform: scale(1.03, .96); } 84% { transform: scale(.99, 1.015); } }
+
+/* El botón + es del mismo cristal que la gota; el signo lleva el color del perfil */
+:where(:root) { --fab-glass: linear-gradient(160deg, rgba(255, 255, 255, .88), rgba(255, 255, 255, .5)); }
+@media (prefers-color-scheme: dark) { :where(:root:not([data-theme="light"])) { --fab-glass: linear-gradient(160deg, rgba(255, 255, 255, .3), rgba(255, 255, 255, .1)); } }
+:where(:root[data-theme="dark"]) { --fab-glass: linear-gradient(160deg, rgba(255, 255, 255, .3), rgba(255, 255, 255, .1)); }
+.fab {
+  background: var(--fab-glass); color: var(--accent);
+  -webkit-backdrop-filter: blur(14px) saturate(1.8); backdrop-filter: blur(14px) saturate(1.8);
+  box-shadow: inset 0 0 0 1.2px var(--glass-rim), inset 0 -6px 12px color-mix(in srgb, var(--accent) 16%, transparent), 0 6px 20px rgba(0, 0, 0, .26);
+}
+.fab .line-icon { stroke-width: 2.7; }
+
+/* =========================================================
+ * Pantalla de entrada: ¿quién eres? y PIN
+ * ========================================================= */
+.mascot[data-p="jorge"] { --ink: #2577c4; --tint: #5aaae6; --disc: linear-gradient(160deg, #ffffff, #cfe6f9); }
+.mascot[data-p="ana"] { --ink: #7a45dc; --tint: #a987f0; --disc: linear-gradient(160deg, #ffffff, #e2d5fb); }
+.lock { --key: rgba(255, 255, 255, .62); --key-rim: rgba(255, 255, 255, .95); --key-low: rgba(30, 50, 90, .13); }
+@media (prefers-color-scheme: dark) {
+:where(:root:not([data-theme="light"])) .mascot[data-p="jorge"] { --ink: #8ac3ee; --tint: #3b8fd0; --disc: linear-gradient(160deg, #24405e, #14263b); }
+:where(:root:not([data-theme="light"])) .mascot[data-p="ana"] { --ink: #b392f0; --tint: #8a5ce6; --disc: linear-gradient(160deg, #40305f, #221836); }
+:where(:root:not([data-theme="light"])) .lock { --key: rgba(255, 255, 255, .09); --key-rim: rgba(255, 255, 255, .22); --key-low: rgba(0, 0, 0, .3); }
+}
+:where(:root[data-theme="dark"]) .mascot[data-p="jorge"] { --ink: #8ac3ee; --tint: #3b8fd0; --disc: linear-gradient(160deg, #24405e, #14263b); }
+:where(:root[data-theme="dark"]) .mascot[data-p="ana"] { --ink: #b392f0; --tint: #8a5ce6; --disc: linear-gradient(160deg, #40305f, #221836); }
+:where(:root[data-theme="dark"]) .lock { --key: rgba(255, 255, 255, .09); --key-rim: rgba(255, 255, 255, .22); --key-low: rgba(0, 0, 0, .3); }
+
+.lock { background-image: var(--panda-bg, none); background-size: 220px 220px; overflow-x: hidden; }
+:where(:root) { --lock-bg: #f1f4fc; }
+@media (prefers-color-scheme: dark) { :where(:root:not([data-theme="light"])) { --lock-bg: #0f1322; } }
+:where(:root[data-theme="dark"]) { --lock-bg: #0f1322; }
+:root:not([data-profile="jorge"]):not([data-profile="ana"]) .lock { background-color: var(--lock-bg); } /* aún sin perfil elegido */
+
+.lock-inner { position: relative; z-index: 1; }
+.lock-brand { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 0 0 clamp(8px, 2.6vh, 26px); font-size: 15px; font-weight: 700; letter-spacing: .02em; color: color-mix(in srgb, var(--text) 72%, transparent); }
+.lock-brand span { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 8px; background: var(--hero); color: #fff; font-size: 14px; font-weight: 800; box-shadow: 0 3px 10px var(--hero-glow); }
+
+/* El gato o el panda, en su círculo */
+.mascot {
+  position: relative; display: grid; place-items: center; flex: none; width: var(--m, 120px); height: var(--m, 120px); border-radius: 50%; overflow: hidden;
+  background: var(--disc); box-shadow: inset 0 0 0 1.5px var(--key-rim), 0 0 0 6px color-mix(in srgb, var(--tint) 20%, transparent), 0 12px 32px color-mix(in srgb, var(--tint) 42%, transparent);
+}
+.mascot .face { --ink: inherit; width: 76%; height: auto; margin-top: 3%; overflow: visible; animation: breathe 4.2s ease-in-out infinite; transform-origin: 50% 100%; }
+@keyframes breathe { 50% { transform: translateY(-1.5px) scale(1.018, 1.028); } }
+.paw { transform: translateY(76px); transition: transform .34s cubic-bezier(.34, 1.3, .64, 1); }
+.paw + .paw { transition-delay: .04s; }
+.hiding .paw { transform: none; }
+.paw .p { fill: var(--card); stroke: var(--ink); stroke-width: 3; }
+.paw .toe { fill: none; stroke: var(--ink); stroke-width: 2.4; stroke-linecap: round; }
+.panda .paw .p { fill: var(--ink); stroke: var(--card); stroke-width: 2.4; }
+.panda .paw .toe { stroke: var(--card); }
+.mascot[data-mood="happy"] .face { animation: hop .46s var(--ease-out); }
+@keyframes hop { 40% { transform: translateY(-9px) scale(.97, 1.05); } }
+.mascot[data-mood="sad"] .face { animation: no-no .42s ease-in-out; }
+@keyframes no-no { 20%, 60% { transform: rotate(-9deg); } 40%, 80% { transform: rotate(9deg); } }
+
+/* ¿Quién eres? */
+.lock-title { font-size: 31px; font-weight: 800; letter-spacing: -.02em; margin-bottom: 30px; }
+.lock-profiles { gap: 14px; }
+.lock-profile {
+  --m: 104px; flex: 1; max-width: 158px; gap: 16px; padding: 24px 10px 18px; border-radius: 30px; font-size: 20px; font-weight: 700;
+  background: var(--key); box-shadow: inset 0 0 0 1px var(--key-rim), 0 10px 28px var(--key-low); -webkit-backdrop-filter: blur(14px) saturate(1.6); backdrop-filter: blur(14px) saturate(1.6);
+  animation: rise .5s var(--ease-out) backwards;
+}
+.lock-profile + .lock-profile { animation-delay: .07s; }
+.lock-profile:active { transform: scale(.95); }
+@keyframes rise { from { opacity: 0; transform: translateY(22px) scale(.95); } }
+
+/* PIN */
+.lock-back { left: 0; top: -6px; z-index: 2; display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border-radius: 50%; background: var(--key); box-shadow: inset 0 0 0 1px var(--key-rim), 0 4px 14px var(--key-low); }
+.lock-back[hidden] { display: none; }
+.lock-who { --m: clamp(84px, 14.5vh, 124px); gap: 0; margin-top: 0; animation: rise .5s var(--ease-out) backwards; }
+.lock-hello { margin-top: clamp(10px, 2vh, 18px); font-size: 16px; font-weight: 600; color: color-mix(in srgb, var(--text) 70%, transparent); }
+.lock-name { font-size: clamp(27px, 4vh, 34px); font-weight: 800; line-height: 1.12; letter-spacing: -.02em; color: var(--accent); }
+.lock-day { margin-top: 2px; font-size: 13.5px; color: color-mix(in srgb, var(--text) 62%, transparent); }
+.lock-day::first-letter { text-transform: uppercase; }
+.lock-msg { margin: clamp(8px, 1.8vh, 16px) 0 clamp(6px, 1.1vh, 10px); color: color-mix(in srgb, var(--text) 70%, transparent); }
+.lock-msg.error { font-weight: 600; color: var(--expense); }
+.pin-dots { width: max-content; margin: 0 auto clamp(14px, 2.6vh, 26px); gap: 16px; padding: 12px 22px; border-radius: 26px; background: var(--key); box-shadow: inset 0 0 0 1px var(--key-rim), 0 6px 18px var(--key-low); }
+.pin-dots i { width: 15px; height: 15px; border: 0; background: color-mix(in srgb, var(--text) 17%, transparent); transition: background .12s, box-shadow .2s; }
+.pin-dots i.on { background: var(--accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 22%, transparent); transform: none; animation: dot-in .32s var(--ease-spring); }
+@keyframes dot-in { from { transform: scale(.3); } 60% { transform: scale(1.35); } }
+.pin-dots.shake i { background: var(--expense); box-shadow: none; }
+
+.keypad { --kh: clamp(54px, 8.7vh, 76px); grid-template-columns: repeat(3, var(--kh)); gap: clamp(9px, 1.7vh, 15px) clamp(20px, 6.4vw, 28px); }
+.key {
+  position: relative; display: grid; place-items: center; width: var(--kh); height: var(--kh); color: var(--text); font-size: clamp(25px, 3.7vh, 31px); font-weight: 500; line-height: 1;
+  background: var(--key); box-shadow: inset 0 0 0 1px var(--key-rim), 0 5px 16px var(--key-low); touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+}
+.key:active { background: var(--key); color: var(--text); }
+.key.del { box-shadow: none; background: none; }
+.key.del .line-icon { width: 30px; height: 30px; }
+.key.press { animation: key-in .3s var(--ease-out); }
+.key.press::after { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 2px solid var(--accent); opacity: 0; animation: key-wave .45s ease-out; }
+@keyframes key-in { 0% { transform: scale(.86); background-color: color-mix(in srgb, var(--accent) 46%, transparent); } }
+@keyframes key-wave { from { opacity: .75; } to { opacity: 0; transform: scale(1.38); } }
+.num-key { touch-action: none; }
+#txForm .num-key.press { animation: num-in .26s var(--ease-out); }
+@keyframes num-in { 0% { transform: scale(.93); background: color-mix(in srgb, var(--cat) 34%, var(--card)); } }
+
+/* Al acertar, la cara contenta se queda un instante antes de abrirse la app */
+.lock.ghost { animation: ghost-unlock .46s ease-in forwards; }
+@keyframes ghost-unlock { 0%, 30% { opacity: 1; transform: none; } 100% { opacity: 0; transform: scale(1.1); } }
+@media (max-height: 620px) { .lock-day { display: none; } }
+@media (prefers-reduced-motion: reduce) { .mascot .face, .lock-profile, .lock-who, .key.press, .key.press::after { animation: none !important; } }
+
+/* ---------- Iconos del menú: con relleno suave y un gesto propio al elegirlos ---------- */
+.tab-icon .ti-t { fill: currentColor; fill-opacity: .2; }
+.tab-icon .ti-k { fill: currentColor; stroke: none; }
+.tab-icon .line-icon { overflow: visible; }
+.tab-icon .line-icon * { transform-box: fill-box; transform-origin: 50% 50%; }
+.tab-btn.active .ti-t { fill-opacity: .38; }
+.tab-btn.active .line-icon { animation: tab-pop .5s var(--ease-spring); }
+@keyframes tab-pop { 0% { transform: scale(.72); } 55% { transform: scale(1.16); } }
+/* Movimientos: las filas entran una tras otra */
+.tab-btn.active .ti-r { animation: tab-row .42s var(--ease-out) backwards; }
+.tab-btn.active .ti-r:nth-child(2) { animation-delay: .08s; }
+.tab-btn.active .ti-r:nth-child(3) { animation-delay: .16s; }
+@keyframes tab-row { from { opacity: 0; transform: translateX(-9px); } }
+/* Mes: la tarta gira y la porción sale */
+.tab-btn.active .ti-ring { animation: tab-ring .6s var(--ease-out); }
+.tab-icon .ti-slice { transition: transform .5s var(--ease-spring) .12s; }
+.tab-btn.active .ti-slice { transform: translate(1.3px, -1.3px) scale(1.08); }
+@keyframes tab-ring { from { transform: rotate(-150deg) scale(.8); } }
+/* Anual: las barras crecen */
+.tab-icon .line-icon .ti-bar { transform-origin: 50% 100%; }
+.tab-btn.active .ti-bar { animation: tab-bar .55s var(--ease-spring) backwards; }
+.tab-btn.active .ti-bar:nth-child(2) { animation-delay: .07s; }
+.tab-btn.active .ti-bar:nth-child(3) { animation-delay: .14s; }
+@keyframes tab-bar { from { transform: scaleY(.12); } 60% { transform: scaleY(1.14); } }
+/* Fijos: da una vuelta */
+.tab-btn.active .ti-turn { animation: tab-turn .75s cubic-bezier(.3, 1.25, .5, 1); }
+.tab-btn.active .ti-core { animation: tab-core .6s var(--ease-spring) .1s backwards; }
+@keyframes tab-turn { from { transform: rotate(-360deg); } }
+@keyframes tab-core { from { transform: scale(0); } }
+/* Compartidos: saltan uno detrás del otro */
+.tab-btn.active .ti-pal1 { animation: tab-hop .5s var(--ease-out); }
+.tab-btn.active .ti-pal2 { animation: tab-hop .5s var(--ease-out) .13s; }
+@keyframes tab-hop { 35% { transform: translateY(-4px); } 65% { transform: translateY(1px); } }
+/* Ajustes: los mandos se deslizan */
+.tab-btn.active .ti-knob1 { animation: tab-knob1 .65s var(--ease-spring); }
+.tab-btn.active .ti-knob2 { animation: tab-knob2 .65s var(--ease-spring) .05s backwards; }
+@keyframes tab-knob1 { from { transform: translateX(-8px); } }
+@keyframes tab-knob2 { from { transform: translateX(8px); } }
+.fab .line-icon { transition: transform .4s var(--ease-spring); }
+.fab:active .line-icon { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .tab-btn.active .line-icon, .tab-btn.active .line-icon * { animation: none !important; } }
+
+/* =========================================================
+ * Fondo de toda la app (y de la pantalla de entrada): dos luces de color que se mueven despacio,
+ * los gatos o pandas del perfil y billetes que suben volando
+ * ========================================================= */
+:where(:root) { --one: #58abea; --two: #a47cf0; --blob: .5; --bill: .85; --bill-app: .55; }
+:root[data-profile="jorge"] { --one: #4a9fe4; --two: #6fd0ea; }
+:root[data-profile="ana"] { --one: #9a6cf0; --two: #ee7fb0; }
+@media (prefers-color-scheme: dark) { :where(:root:not([data-theme="light"])) { --blob: .34; --bill: .6; --bill-app: .42; } }
+:where(:root[data-theme="dark"]) { --blob: .34; --bill: .6; --bill-app: .42; }
+.deco { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.app-deco { --bill: var(--bill-app); position: fixed; z-index: -1; }
+body.locked .app-deco { visibility: hidden; } /* detrás de la pantalla de entrada no se ve: sigue contando, sin pintarse */
+.deco::before, .deco::after {
+  content: ""; position: absolute; width: 130vmin; height: 130vmin; border-radius: 50%; opacity: var(--blob);
+  animation: blob 16s ease-in-out infinite alternate;
+}
+.deco::before { left: -50vmin; top: -45vmin; background: radial-gradient(closest-side, var(--one), transparent); }
+.deco::after { right: -55vmin; bottom: -50vmin; background: radial-gradient(closest-side, var(--two), transparent); animation-delay: -8s; }
+@keyframes blob { to { transform: translate(9vmin, 11vmin) scale(1.14); } }
+
+/* Cada billete sube por su lado (i) y ondea como un papel (::before) */
+.deco i { position: absolute; bottom: -60px; left: var(--x); width: var(--s); aspect-ratio: 9 / 5; opacity: 0; animation: bill-up var(--t) linear var(--d) infinite; }
+.deco i::before { content: ""; position: absolute; inset: 0; background: var(--b) center / contain no-repeat; animation: bill-wave var(--w) ease-in-out var(--d) infinite alternate; }
+@keyframes bill-up {
+  6% { opacity: var(--bill); }
+  25% { transform: translate(var(--sway), -28vh); }
+  50% { transform: translate(0, -56vh); }
+  75% { transform: translate(var(--sway), -84vh); }
+  88% { opacity: var(--bill); }
+  100% { opacity: 0; transform: translate(0, -112vh); }
+}
+@keyframes bill-wave {
+  0% { transform: perspective(220px) rotateZ(-22deg) rotateX(14deg) rotateY(-46deg); }
+  50% { transform: perspective(220px) rotateZ(4deg) rotateX(-26deg) rotateY(12deg); }
+  100% { transform: perspective(220px) rotateZ(24deg) rotateX(16deg) rotateY(48deg); }
+}
+.deco i { --b: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 72 40'%3E%3Crect x='1.5' y='1.5' width='69' height='37' rx='5' fill='%23b9e6c9' stroke='%232f9e63' stroke-width='2.4'/%3E%3Crect x='6.5' y='6.5' width='59' height='27' rx='3' fill='none' stroke='%232f9e63' stroke-opacity='.4' stroke-width='1.3'/%3E%3Ccircle cx='36' cy='20' r='10' fill='%232f9e63'/%3E%3Cpath d='M40.5 15.8a6 6 0 1 0 0 8.4M28.8 18.5h8.2M28.8 21.5h7.2' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round'/%3E%3Cpath d='M12 13h6M12 27h6M54 13h6M54 27h6' stroke='%232f9e63' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E"); }
+.deco i:nth-child(4n + 2) { --b: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 72 40'%3E%3Crect x='1.5' y='1.5' width='69' height='37' rx='5' fill='%23bfdcf7' stroke='%233a7fc4' stroke-width='2.4'/%3E%3Crect x='6.5' y='6.5' width='59' height='27' rx='3' fill='none' stroke='%233a7fc4' stroke-opacity='.4' stroke-width='1.3'/%3E%3Ccircle cx='36' cy='20' r='10' fill='%233a7fc4'/%3E%3Cpath d='M40.5 15.8a6 6 0 1 0 0 8.4M28.8 18.5h8.2M28.8 21.5h7.2' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round'/%3E%3Cpath d='M12 13h6M12 27h6M54 13h6M54 27h6' stroke='%233a7fc4' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E"); }
+.deco i:nth-child(4n + 3) { --b: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 72 40'%3E%3Crect x='1.5' y='1.5' width='69' height='37' rx='5' fill='%23fbd9b0' stroke='%23dd8325' stroke-width='2.4'/%3E%3Crect x='6.5' y='6.5' width='59' height='27' rx='3' fill='none' stroke='%23dd8325' stroke-opacity='.4' stroke-width='1.3'/%3E%3Ccircle cx='36' cy='20' r='10' fill='%23dd8325'/%3E%3Cpath d='M40.5 15.8a6 6 0 1 0 0 8.4M28.8 18.5h8.2M28.8 21.5h7.2' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round'/%3E%3Cpath d='M12 13h6M12 27h6M54 13h6M54 27h6' stroke='%23dd8325' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E"); }
+.deco i:nth-child(1) { --s: 46px; --x: 7%; --t: 24s; --d: -4s; --w: 2.9s; --sway: 22px; }
+.deco i:nth-child(2) { --s: 30px; --x: 25%; --t: 19s; --d: -13s; --w: 2.3s; --sway: -16px; }
+.deco i:nth-child(3) { --s: 52px; --x: 80%; --t: 27s; --d: -17s; --w: 3.3s; --sway: -24px; }
+.deco i:nth-child(4) { --s: 34px; --x: 66%; --t: 21s; --d: -8s; --w: 2.5s; --sway: 18px; }
+.deco i:nth-child(5) { --s: 26px; --x: 91%; --t: 17s; --d: -2s; --w: 2.1s; --sway: -12px; }
+.deco i:nth-child(6) { --s: 38px; --x: 2%; --t: 25s; --d: -20s; --w: 2.7s; --sway: 14px; }
+.deco i:nth-child(7) { --s: 28px; --x: 47%; --t: 22s; --d: -18s; --w: 2.4s; --sway: 20px; }
+.deco i:nth-child(8) { --s: 42px; --x: 40%; --t: 28s; --d: -6s; --w: 3.1s; --sway: -20px; }
+/* Con una hoja abierta encima, el fondo se queda quieto: menos trabajo para el móvil */
+body:has(.backdrop:not([hidden]):not(.ghost)) { --run: paused; }
+.app-deco::before, .app-deco::after, .app-deco i, .app-deco i::before { animation-play-state: var(--run, running); }
+
+/* La barra de arriba deja ver el fondo hasta que pasa algo por debajo */
+.topbar { background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; transition: background-color .25s; }
+.scrolled .topbar { background: color-mix(in srgb, var(--bg) 62%, transparent); -webkit-backdrop-filter: saturate(180%) blur(20px); backdrop-filter: saturate(180%) blur(20px); }
+
+/* Buscar, notificaciones y el resto de hojas: las mismas luces y los mismos dibujos, quietos */
+.sheet {
+  background-image:
+    radial-gradient(75vmin 75vmin at 8% 0, color-mix(in srgb, var(--one) calc(var(--blob) * 80%), transparent), transparent),
+    radial-gradient(80vmin 80vmin at 100% 100%, color-mix(in srgb, var(--two) calc(var(--blob) * 80%), transparent), transparent),
+    var(--panda-bg, none);
+  background-size: auto, auto, 220px 220px;
+}
+#txForm .numpad { background: none; }
+@media (prefers-color-scheme: dark) { :where(:root:not([data-theme="light"])) .sheet { background-color: var(--bg); } }
+:where(:root[data-theme="dark"]) .sheet { background-color: var(--bg); }
+
+/* Texto suelto, sin tarjeta detrás: con más contraste sobre las luces, y las notas largas en un cristal para que no las pise un billete */
+.section-note, .day-header, .day-header > *, .empty p, .sheet .empty, .sheet-hint { color: color-mix(in srgb, var(--text) 68%, transparent); }
+.footnote {
+  margin-left: 0; margin-right: 0; padding: 12px 16px; border-radius: 18px; color: color-mix(in srgb, var(--text) 68%, transparent);
+  background: color-mix(in srgb, var(--card) 62%, transparent); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+}
+.footnote:empty { display: none; }
+
+/* La copia de la pantalla de entrada que se desvanece no repite sus animaciones de llegada */
+.lock.ghost .lock-who, .lock.ghost .lock-profile, .lock.ghost .pin-dots i, .lock.ghost .key, .lock.ghost .key::after { animation: none; }
+/* Los cuadros de los números, bien separados del fondo también en oscuro */
+@media (prefers-color-scheme: dark) { :where(:root:not([data-theme="light"])) #txForm .num-key { background: color-mix(in srgb, var(--card) 90%, #fff); } }
+:where(:root[data-theme="dark"]) #txForm .num-key { background: color-mix(in srgb, var(--card) 90%, #fff); }
+
+@media (prefers-reduced-motion: reduce) { .deco::before, .deco::after, .deco i, .deco i::before { animation: none !important; } }

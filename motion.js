@@ -49,6 +49,151 @@ function ghostOut(node, ms = 300) {
   const sheet = node.querySelector('.sheet');
   if (sheet) ghost.querySelector('.sheet').scrollTop = sheet.scrollTop;
   setTimeout(() => ghost.remove(), ms);
+  return ghost;
+}
+
+/** Cierre tras guardar: el botón cambia a ✓, la hoja espera un instante y baja. */
+const SAVED_MS = 380;
+function ghostSaved(node) {
+  const ghost = ghostOut(node, SAVED_MS + (node.classList.contains('drop') ? DROP_MS : 300));
+  if (!ghost) return null;
+  ghost.classList.add('saved');
+  const btn = ghost.querySelector('#numpad').hidden ? ghost.querySelector('#saveBtn') : ghost.querySelector('#numpadSave');
+  btn.replaceChildren(lineIcon('check'));
+  flashing.at += SAVED_MS; // el destello de lo guardado, cuando ya se ve la lista
+  return ghost;
+}
+
+/* ---------- La hoja sale del botón + como una gota y, al cerrarse, vuelve a él ----------
+ * La silueta son dos piezas unidas como un líquido: el botón, que se queda quieto y redondo, y el
+ * cuerpo de la gota, que sale por arriba, sube con un cuello fino y se abre hasta ser la hoja.
+ * Solo es un recorte (clip-path); el cristal y los fundidos están en styles.css.
+ */
+const DROP_IN_MS = 420, DROP_MS = 330;
+const DROP_FRAMES = 22, DROP_ROWS = 48;
+let dropGeo = null;
+
+const ramp = (v, a, b) => Math.min(1, Math.max(0, (v - a) / (b - a)));
+const ease = (s) => s * s * (3 - 2 * s);
+const mix = (a, b, s) => a + (b - a) * s;
+
+/** Medidas de la hoja y del botón. Se toman cada vez: la hoja cambia de alto. */
+function aimDrop(backdrop, btn) {
+  const sheet = backdrop.querySelector('.sheet');
+  const r = btn.getBoundingClientRect(), box = backdrop.getBoundingClientRect();
+  dropGeo = { // el centro no cambia aunque el botón esté encogido por el toque o la hoja a medio arrastrar
+    x: r.left + r.width / 2 - box.left - sheet.offsetLeft, y: r.top + r.height / 2 - box.top - sheet.offsetTop,
+    r: btn.offsetWidth / 2, w: sheet.offsetWidth, h: sheet.offsetHeight,
+  };
+  sheet.style.setProperty('--scroll', sheet.scrollTop + 'px');
+}
+
+/**
+ * Silueta de la gota en el momento p (0 = el botón, 1 = la hoja entera), como lista de puntos [x, y]:
+ * baja por la derecha y sube por la izquierda. Los lados van del cuerpo al botón por su tangente,
+ * algo hundidos: así se afina como una gota y la base del botón no cambia hasta que el cuerpo la cubre.
+ */
+function dropOutline({ x, y, r, w, h }, p) {
+  const s = ramp(p, 0, 0.74), fall = ramp(p, 0.5, 1);
+  const top = mix(y - r * 0.8, -70, mix(Math.pow(s, 1.7), 1 - Math.pow(1 - s, 2.2), 0.45));
+  const bottom = mix(y + r * 0.8 - ease(ramp(p, 0, 0.3)) * r * 1.7, h + 110, Math.pow(fall, 1.7));
+  const mid = (top + bottom) / 2, tall = (bottom - top) / 2;
+  // El cuerpo se infla redondo mientras sube; al final se abre hasta tapar la hoja entera
+  const half = Math.max(tall * mix(1, 0.84, ease(ramp(p, 0, 0.3))), (Math.max(x, w - x) + 80) * ease(ramp(p, 0.45, 0.95)));
+  const round = mix(Math.min(half, tall), Math.min(half, tall, 60), ease(ramp(p, 0.6, 1)));
+
+  const arc = (radius, dy) => Math.sqrt(Math.max(0, radius * radius - dy * dy));
+  const body = (py) => (py < top || py > bottom ? 0 : half - round + arc(round, Math.max(0, Math.abs(py - mid) - tall + round)));
+  const ball = (py) => arc(r, py - y);
+
+  // Tangente común entre el botón y la curva de abajo del cuerpo: punto de contacto en cada uno
+  const cx = half - round, cy = bottom - round, dx = cx, dy = cy - y, len = Math.sqrt(dx * dx + dy * dy) || 1;
+  const cos = (r - round) / len;
+  let side = null;
+  if (Math.abs(cos) < 1 && dy < 0) {
+    const sin = Math.sqrt(1 - cos * cos), nx = (dx * cos - dy * sin) / len, ny = (dy * cos + dx * sin) / len;
+    side = { x0: r * nx, y0: y + r * ny, x1: cx + round * nx, y1: cy + round * ny };
+    side.sag = Math.min(24, 0.1 * (side.y0 - side.y1));
+  }
+  const width = (py) => {
+    if (side && py > side.y1 && py < side.y0) {
+      const u = (py - side.y1) / (side.y0 - side.y1), wave = Math.sin(Math.PI * u);
+      return mix(side.x1, side.x0, u) - side.sag * wave * wave;
+    }
+    return Math.max(body(py), ball(py));
+  };
+
+  const first = Math.min(top, y - r), last = Math.max(bottom, y + r);
+  const right = [], left = [];
+  for (let n = 0; n <= DROP_ROWS; n++) {
+    const py = mix(first, last, (1 - Math.cos(Math.PI * n / DROP_ROWS)) / 2); // más puntos en las puntas
+    const half0 = n && n < DROP_ROWS ? width(py) : 0;
+    right.push([x + half0, py]);
+    left.push([x - half0, py]);
+  }
+  return right.concat(left.reverse());
+}
+/** El mismo contorno, metido hacia dentro. */
+function dropInset(pts, by) {
+  const n = pts.length;
+  return pts.map((c, i) => {
+    let a = pts[(i + n - 1) % n], b = pts[(i + 1) % n];
+    if (a[0] === c[0] && a[1] === c[1]) a = pts[(i + n - 2) % n]; // las puntas están repetidas
+    if (b[0] === c[0] && b[1] === c[1]) b = pts[(i + 2) % n];
+    const tx = b[0] - a[0], ty = b[1] - a[1], len = Math.sqrt(tx * tx + ty * ty) || 1;
+    return [c[0] - ty / len * by, c[1] + tx / len * by];
+  });
+}
+
+/** Pone en marcha el recorte de la hoja y el de su brillo (un aro con la misma forma). */
+function dropRun(backdrop, closing, delay = 0) {
+  const sheet = backdrop.querySelector('.sheet');
+  const text = (pts) => pts.map((q) => `${q[0].toFixed(1)}px ${q[1].toFixed(1)}px`).join(', ');
+  const clip = [], line = [], glow = [];
+  for (let i = 0; i <= DROP_FRAMES; i++) {
+    const t = i / DROP_FRAMES;
+    const pts = dropOutline(dropGeo, closing ? 1 - Math.pow(t, 1.12) : t), out = text([...pts, pts[0]]);
+    const ring = (by) => { const inn = dropInset(pts, by); return { clipPath: `polygon(evenodd, ${out}, ${text([...inn, inn[0]])})` }; };
+    clip.push({ clipPath: `polygon(${out})` });
+    line.push(ring(1.2));
+    glow.push(ring(4));
+  }
+  const time = { duration: closing ? DROP_MS : DROP_IN_MS, delay, fill: closing ? 'both' : 'none' };
+  backdrop.style.setProperty('--drop-t', time.duration + 'ms');
+  sheet.animate(clip, time);
+  sheet.animate(line, { ...time, pseudoElement: '::after' });
+  sheet.animate(glow, { ...time, pseudoElement: '::before' });
+}
+
+function dropOpen(backdrop, btn) {
+  if (!motionOk()) return;
+  aimDrop(backdrop, btn);
+  backdrop.classList.add('drop');
+  dropRun(backdrop, false);
+}
+/** ghost: la copia de la hoja que se está cerrando (si no hay animaciones, no hay copia). */
+function dropBack(ghost, btn, delay) {
+  if (!ghost) return;
+  dropRun(ghost, true, delay);
+  plop(btn, delay + DROP_MS - 40);
+}
+/** El botón se bambolea cuando la gota acaba de entrar. */
+let plopTimer = null;
+function plop(btn, delay) {
+  clearTimeout(plopTimer);
+  btn.classList.remove('plop');
+  plopTimer = setTimeout(() => {
+    btn.classList.add('plop');
+    plopTimer = setTimeout(() => btn.classList.remove('plop'), 520);
+  }, delay);
+}
+
+/** Sacudida corta: falta un dato. */
+function shake(node) {
+  if (!motionOk()) return;
+  node.classList.remove('shake');
+  void node.offsetWidth;
+  node.classList.add('shake');
 }
 const clearGhosts = () => document.querySelectorAll('.ghost').forEach((g) => g.remove());
 
@@ -106,11 +251,11 @@ function slidingThumb(seg) {
 
 /** Las hojas se cierran arrastrando su cabecera hacia abajo. */
 function dragToClose(backdrop, close) {
-  const sheet = backdrop.querySelector('.sheet'), head = backdrop.querySelector('.sheet-header');
+  const sheet = backdrop.querySelector('.sheet'), head = backdrop.querySelector('.form-hero') || backdrop.querySelector('.sheet-header');
   let y0 = 0, t0 = 0, dy = 0, id = null;
   const set = (v) => { dy = v; sheet.style.transform = v ? `translateY(${v}px)` : ''; };
   head.addEventListener('pointerdown', (e) => {
-    if (e.target.closest('button') || (e.pointerType === 'mouse' && e.button)) return;
+    if (e.target.closest('button, input, .freq-row') || (e.pointerType === 'mouse' && e.button)) return;
     id = e.pointerId; y0 = e.clientY; t0 = performance.now();
     sheet.style.transition = 'none';
     head.setPointerCapture(id);
@@ -262,8 +407,70 @@ const SAD = {
   panda: { eyes: '<circle class="w" cx="37" cy="54" r="3.2"/><circle class="w" cx="63" cy="54" r="3.2"/><path class="l" d="M27 38l11-5M73 38l-11-5"/><path class="tear" d="M29 65q-5 7 0 9 5-2 0-9z"/>',
     mouth: '<path class="l" d="M42 80q8-7 16 0"/>' },
 };
-function faceSvg(who, { eyes = EYES[who], mouth = MOUTH[who] } = {}) {
-  return `<svg class="face ${who}" viewBox="0 0 100 92">${FACES[who].replace('{eyes}', eyes).replace('{mouth}', mouth)}</svg>`;
+function faceSvg(who, { eyes = EYES[who], mouth = MOUTH[who] } = {}, extra = '') {
+  return `<svg class="face ${who}" viewBox="0 0 100 92">${FACES[who].replace('{eyes}', eyes).replace('{mouth}', mouth)}${extra}</svg>`;
+}
+
+/* El gato y el panda de la pantalla de entrada: se tapan los ojos mientras se teclea el PIN */
+const PAWS = [[36, 20], [64, -20]].map(([x, turn]) => `<g class="paw"><g transform="rotate(${turn} ${x} 52)"><path class="p" d="M${x - 11.5} 104V53a11.5 11.5 0 0 1 23 0v51"/><path class="toe" d="M${x - 4} 42.5v7M${x + 4} 42.5v7"/></g></g>`).join('');
+/** Dibujo del perfil dentro de su círculo. */
+function mascot(p) {
+  const box = document.createElement('span');
+  box.className = 'mascot';
+  box.dataset.p = p.id;
+  box.setAttribute('aria-hidden', 'true');
+  mascotMood(box, 'open');
+  return box;
+}
+/** mood: 'open' (normal), 'happy' (PIN correcto) o 'sad' (incorrecto). */
+function mascotMood(box, mood) {
+  if (!box || box.dataset.mood === mood) return;
+  box.dataset.mood = mood;
+  if (mood !== 'open') box.classList.remove('hiding');
+  const who = box.dataset.p === 'ana' ? 'panda' : 'cat';
+  box.innerHTML = faceSvg(who, mood === 'happy' ? HAPPY[who] : mood === 'sad' ? SAD[who] : {}, PAWS); // dibujo fijo: aquí no entra ningún dato
+}
+
+/* ---------- Fondo: luces y billetes ---------- */
+/** Al pasar de la pantalla de entrada a la app (o al revés) los billetes siguen por donde iban. */
+function syncDeco(from, to) {
+  const anims = (d) => (d && d.getAnimations ? d.getAnimations({ subtree: true }) : []);
+  const now = anims(from).map((a) => a.currentTime);
+  anims(to).forEach((a, i) => { if (now[i] != null) a.currentTime = now[i]; });
+}
+/** La barra de arriba es transparente hasta que pasa algo por debajo. */
+function watchScroll() {
+  const set = () => document.body.classList.toggle('scrolled', window.scrollY > 6);
+  window.addEventListener('scroll', set, { passive: true });
+  set();
+}
+
+/* ---------- Teclas que no pierden pulsaciones ----------
+ * El móvil no manda «click» si se toca una tecla antes de levantar el dedo de la anterior, que es lo
+ * normal al teclear rápido. Se atiende el momento de tocar; «click» queda para el teclado y VoiceOver.
+ */
+function pressLook(btn) {
+  if (!btn) return;
+  btn.classList.remove('press');
+  void btn.offsetWidth;
+  btn.classList.add('press');
+}
+function quickTap(btn, action) {
+  let handled = false, timer = null;
+  btn.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse' && e.button) return;
+    clearTimeout(timer);
+    handled = true;
+    pressLook(btn);
+    action();
+  });
+  for (const type of ['pointerup', 'pointercancel']) {
+    btn.addEventListener(type, () => { clearTimeout(timer); timer = setTimeout(() => { handled = false; }, 500); });
+  }
+  btn.addEventListener('click', () => {
+    if (handled) { handled = false; clearTimeout(timer); return; }
+    action();
+  });
 }
 const MONEY = `<svg class="money" viewBox="0 0 74 40">
   <g class="bill"><rect x="14" y="3" width="44" height="24" rx="4"/><circle cx="36" cy="15" r="6.5"/><path d="M20 9v12M52 9v12"/></g>
@@ -305,6 +512,12 @@ function emptyState(faces, icon, title, text) {
 
 /* Iconos de línea para lo que se pinta desde el código */
 const ICON_PATHS = {
+  back: 'M14.5 5.5L8 12l6.5 6.5',
+  check: 'M5 12.5l4.5 4.5L19 7.5',
+  close: 'M6.5 6.5l11 11M17.5 6.5l-11 11',
+  calendar: 'M6 5.5h12a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7.5a2 2 0 0 1 2-2zM4 10h16M8.5 3v4M15.5 3v4',
+  people: 'M9 11.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 19.5c0-3.3 2.9-5 6.5-5s6.5 1.7 6.5 5M16 4.800a3.5 3.5 0 0 1 0 6.400M18.5 15c1.9.8 3 2.3 3 4.5',
+  backspace: 'M9 5.5h10.5a1.5 1.5 0 0 1 1.5 1.5v10a1.5 1.5 0 0 1-1.5 1.5H9L3 12zM12 9.5l5 5M17 9.5l-5 5',
   bell: 'M6 16.5V11a6 6 0 1 1 12 0v5.5l1.5 2h-15zM10 21h4',
   repeat: 'M4.5 11a7.5 7.5 0 0 1 13-4l2 2M19.5 4.5V9H15M19.5 13a7.5 7.5 0 0 1-13 4l-2-2M4.5 19.5V15H9',
   trash: 'M5 7h14M9.5 7V4.5h5V7M7 7l1 13h8l1-13',

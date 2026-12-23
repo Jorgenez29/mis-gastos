@@ -6,7 +6,7 @@
  * Importes en céntimos (enteros) para evitar errores de redondeo.
  * ========================================================= */
 
-const APP_VERSION = '38'; // el mismo número que CACHE en sw.js
+const APP_VERSION = '39'; // el mismo número que CACHE en sw.js
 const STORAGE_KEY = 'gastos-app-v1';
 
 /* Perfiles: cada uno con sus propios datos. Jorge conserva la clave original (los datos ya existentes). */
@@ -696,7 +696,8 @@ async function setPin(p, pin) {
 }
 
 /* ---------- Pantalla de bloqueo ---------- */
-const lockState = { pick: null, pin: '', busy: false, fails: 0, blockedUntil: 0 };
+// touched: ya se ha tocado el teclado desde que se ve esta pantalla
+const lockState = { pick: null, pin: '', busy: false, fails: 0, blockedUntil: 0, touched: false };
 
 /** Elegir perfil. Con { link: true } es para unir la cuenta de la nube a un perfil (solo la primera vez). */
 function showLockChoose({ link = false } = {}) {
@@ -705,8 +706,13 @@ function showLockChoose({ link = false } = {}) {
   $('#lockProfiles').replaceChildren(
     ...PROFILES.map((p) =>
       el('button', { type: 'button', class: 'lock-profile', onclick: () => (link ? linkProfile(p) : showLockPin(p)) },
-        avatar(p, 'avatar big'), el('span', {}, p.name)))
+        mascot(p), el('span', {}, p.name)))
   );
+}
+
+/** Saludo según la hora. */
+function greeting(h = new Date().getHours()) {
+  return h >= 6 && h < 13 ? 'Buenos días' : h >= 13 && h < 21 ? 'Buenas tardes' : 'Buenas noches';
 }
 
 /** Pedir el PIN. Con { fixed: true } (iPhone vinculado) no hay botón de volver. */
@@ -720,8 +726,11 @@ function showLockPin(p, { fixed = false } = {}) {
   lockState.pin = typed;
   document.documentElement.dataset.profile = p.id; // colores del perfil elegido
   $('#lockBack').hidden = fixed;
-  $('#lockWho').replaceChildren(avatar(p, 'avatar big'), el('div', { class: 'lock-name' }, p.name));
-  if (!same) setLockMsg('Introduce tu contraseña');
+  if (!same) { // si ya se veía, no se repinta: el gato o el panda sigue con lo suyo
+    const day = new Date().toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long' });
+    $('#lockWho').replaceChildren(mascot(p), el('div', { class: 'lock-hello' }, greeting()), el('div', { class: 'lock-name' }, p.name), el('div', { class: 'lock-day' }, day));
+    setLockMsg('Introduce tu contraseña');
+  }
   drawPinDots();
 }
 
@@ -733,13 +742,23 @@ function setLockMsg(text, error = false) {
 
 function drawPinDots() {
   $$('#pinDots i').forEach((d, i) => d.classList.toggle('on', i < lockState.pin.length));
+  const face = $('#lockWho .mascot');
+  if (!face) return;
+  if (lockState.pin.length) mascotMood(face, 'open');
+  face.classList.toggle('hiding', lockState.pin.length > 0); // se tapa los ojos: no mira tu contraseña
 }
 
 async function pinKey(k) {
   if (!lockState.pick || lockState.busy) return;
+  lockState.touched = true;
   if (k === 'del') { lockState.pin = lockState.pin.slice(0, -1); drawPinDots(); return; }
-  if (Date.now() < lockState.blockedUntil) return;
+  const wait = Math.ceil((lockState.blockedUntil - Date.now()) / 1000);
+  if (wait > 0) { setLockMsg(`Demasiados intentos. Espera ${wait} s.`, true); return; } // que se vea por qué no entra la cifra
   if (lockState.pin.length >= PIN_LEN) return;
+  if (!lockState.pin) { // empieza otro intento: fuera el aviso del anterior
+    $('#pinDots').classList.remove('shake');
+    setLockMsg('Introduce tu contraseña');
+  }
   lockState.pin += k;
   drawPinDots();
   if (lockState.pin.length < PIN_LEN) return;
@@ -749,6 +768,7 @@ async function pinKey(k) {
   lockState.busy = false;
   if (ok) {
     lockState.fails = 0;
+    mascotMood($('#lockWho .mascot'), 'happy');
     unlock(lockState.pick);
     return;
   }
@@ -758,7 +778,8 @@ async function pinKey(k) {
   dots.classList.remove('shake');
   void dots.offsetWidth; // reinicia la animación
   dots.classList.add('shake');
-  setTimeout(drawPinDots, 350);
+  mascotMood($('#lockWho .mascot'), 'sad');
+  setTimeout(() => { if (!lockState.pin) dots.classList.remove('shake'); drawPinDots(); }, 450);
   if (lockState.fails >= 5) {
     // Tras 5 intentos fallidos, espera de 30 segundos
     lockState.blockedUntil = Date.now() + 30000;
@@ -780,9 +801,9 @@ function buildKeypad() {
             type: 'button',
             class: 'key' + (k === 'del' ? ' del' : ''),
             'aria-label': k === 'del' ? 'Borrar' : k,
-            onclick: () => pinKey(k),
-          }, k === 'del' ? '⌫' : k))
+          }, k === 'del' ? lineIcon('backspace') : k))
   );
+  $$('#keypad .key').forEach((b, i) => quickTap(b, () => pinKey(keys.filter(Boolean)[i])));
 }
 
 function unlock(p) {
@@ -793,7 +814,8 @@ function unlock(p) {
   view.tab = 'list';
   syncShared(); // respuestas del otro perfil a mis gastos compartidos
   applyRecurring(); // fijos pendientes de este perfil
-  ghostOut($('#lockScreen'), 380);
+  const gone = ghostOut($('#lockScreen'), 460);
+  for (const d of [gone && gone.querySelector('.deco'), $('#appDeco')]) syncDeco($('#lockScreen .deco'), d);
   $('#lockScreen').hidden = true;
   lockState.pick = null;
   lockState.pin = '';
@@ -827,6 +849,8 @@ function lock() {
   shownBalance = null;
   $('#lockScreen').hidden = false;
   document.body.classList.add('locked');
+  syncDeco($('#appDeco'), $('#lockScreen .deco'));
+  lockState.touched = false;
   applyUpdate(); // si hay una versión nueva esperando, este es buen momento
 }
 
@@ -1492,7 +1516,6 @@ function render() {
   if (global) $('#yearLabel').textContent = 'Global';
   $('#settingsTitle').hidden = !titled;
   $('#pageTitle').textContent = TITLES[view.tab] || '';
-  $('#fab').hidden = view.tab === 'settings';
   for (const name of ['list', 'stats', 'year', 'fixed', 'shared', 'settings']) $(`#tab-${name}`).hidden = view.tab !== name;
   renderBell();
   $$('.tab-btn').forEach((b, i) => {
@@ -2508,6 +2531,7 @@ function setFormType(type) {
   setActive('#typeSeg', 'type', type);
   const isInv = type === 'investment';
   $('#simplePanel').hidden = isInv;
+  $('#amountPanel').hidden = isInv;
   $('#invPanel').hidden = !isInv;
   $('#formError').hidden = true;
   view.catsOpen = false;
@@ -2517,9 +2541,6 @@ function setFormType(type) {
     return;
   }
   updateRepeatUI();
-  const amount = $('#amountInput');
-  amount.classList.toggle('expense', type === 'expense');
-  amount.classList.toggle('income', type === 'income');
   if (!pickableCats(type, view.formCat).some((c) => c.id === view.formCat)) {
     view.formCat = catsByUse(type)[0].id;
     view.catPicked = false;
@@ -2563,6 +2584,8 @@ function renderCatGrid() {
       el('button', {
         type: 'button',
         class: 'cat-btn' + (c.id === view.formCat ? ' active' : '') + (c.name.length > 12 ? ' long' : ''),
+        style: `--k:${c.color}`,
+        'aria-pressed': String(c.id === view.formCat),
         disabled: view.readOnly,
         onclick: () => {
           if (isQuick() && c.id !== view.formCat) dropChipNote();
@@ -2573,7 +2596,7 @@ function renderCatGrid() {
           updateQuickUI();
         },
       },
-        el('span', { class: 'cat-icon', style: `background:${c.color}26` }, c.icon),
+        el('span', { class: 'cat-icon' }, c.icon),
         el('span', {}, c.name))
     ),
     ...(short
@@ -2678,7 +2701,7 @@ function renderFrequent() {
         renderCatGrid();
         updateQuickUI();
       },
-    }, el('span', { 'aria-hidden': 'true' }, cat.icon), s.note);
+    }, typing ? el('span', { 'aria-hidden': 'true' }, cat.icon) : null, s.note);
   }));
   row.scrollLeft = x;
 }
@@ -2719,6 +2742,40 @@ function ruleSummary() {
   return `Ahora se apuntan ${due.length}, desde ${shortMonth(due[0].slice(0, 7))}`;
 }
 
+/** El color de la categoría, oscurecido lo justo para que el texto blanco se lea bien encima. */
+function heroColor(hex) {
+  let rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  const light = () => rgb.map((v) => v / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+    .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+  while (1.05 / (light() + 0.05) < 5) rgb = rgb.map((v) => v * 0.97);
+  return `rgb(${rgb.map(Math.round).join(', ')})`;
+}
+
+/** Cabecera del formulario: color e icono de la categoría elegida (o los del perfil en inversiones). */
+function updateHero() {
+  const inv = view.formType === 'investment';
+  const cat = catById(view.formCat);
+  const form = $('#txForm'), art = $('#heroArt');
+  if (inv) form.style.removeProperty('--cat');
+  else form.style.setProperty('--cat', heroColor(cat.color));
+  const icon = inv ? '📈' : cat.icon;
+  if (art.textContent !== icon) art.replaceChildren(el('span', {}, icon)); // el nuevo entra con su animación
+}
+
+/** El campo del importe mide lo que su número: así el € va siempre pegado. */
+function fitAmount() {
+  const v = $('#amountInput').value;
+  const fit = $('#amountFit'), before = fit.dataset.v || '';
+  fit.dataset.v = v;
+  fit.classList.toggle('blank', !v);
+  const added = v.length === before.length + 1 && v.startsWith(before); // solo salta la cifra recién tecleada
+  fit.replaceChildren(...(added ? [v.slice(0, -1), el('span', { class: 'digit-in' }, v.slice(-1))] : [v || '0']));
+  $('#amountPanel').classList.toggle('long', v.length > 8);
+}
+
+/** Botón de la fila rápida: icono de línea y texto. */
+const chipLabel = (node, icon, text) => node.replaceChildren(lineIcon(icon), el('span', {}, text));
+
 /** Pone el formulario en modo rápido o completo y refresca la fila de botones. */
 function updateQuickUI() {
   const quick = isQuick();
@@ -2729,7 +2786,9 @@ function updateQuickUI() {
   const noteCard = $('#noteCard'), slot = $('#quickNoteSlot');
   if (quick && noteCard.parentNode !== slot) slot.append(noteCard);
   else if (!quick && noteCard.parentNode === slot) $('#shareCard').before(noteCard);
-  $('#noteInput').placeholder = quick ? 'Nota (opcional)' : 'Opcional';
+  $('#noteInput').placeholder = quick ? 'Añade una nota' : 'Opcional';
+  updateHero();
+  fitAmount();
   $('#numpad').hidden = !quick;
   // El calendario del día y el de los meses se abren en el sitio del teclado numérico
   const picks = $('#numpadPick'), dayPanel = $('#dayPanel'), startPanel = $('#startPanel');
@@ -2744,7 +2803,7 @@ function updateQuickUI() {
   $('#quickRow').hidden = !quick;
   const amount = $('#amountInput');
   amount.inputMode = quick ? 'none' : 'decimal'; // con teclado propio no hace falta el de iOS
-  amount.classList.toggle('fresh', quick && !!view.amountFresh && !!amount.value);
+  $('#amountFit').classList.toggle('fresh', quick && !!view.amountFresh && !!amount.value);
   renderFrequent();
   if (!quick) return;
 
@@ -2764,13 +2823,13 @@ function updateQuickUI() {
   active.hidden = !view.editingRuleId;
   active.textContent = $('#ruleActive').checked ? '▶︎ Activo' : '⏸ Pausado';
   active.setAttribute('aria-pressed', String($('#ruleActive').checked));
-  $('#quickRepeat').textContent = rule ? '🔁 Mensual' : '🔁 Repetir';
+  chipLabel($('#quickRepeat'), 'repeat', rule ? 'Mensual' : 'Repetir');
   $('#quickRepeat').classList.toggle('active', rule);
   $('#quickRepeat').setAttribute('aria-pressed', String(rule));
 
   const ds = $('#dateInput').value;
   $('#quickDate').value = ds;
-  $('#quickDateLabel').textContent = `📅 ${isDate(ds) ? (ds.slice(0, 4) === todayStr().slice(0, 4) ? compactDay(ds) : shortDate(ds)) : 'Fecha'}`;
+  chipLabel($('#quickDateLabel'), 'calendar', isDate(ds) ? (ds.slice(0, 4) === todayStr().slice(0, 4) ? compactDay(ds) : shortDate(ds)) : 'Fecha');
   $('#quickDateChip').classList.toggle('active', ds !== todayStr());
   const share = $('#quickShare');
   share.hidden = $('#shareCard').hidden;
@@ -2801,8 +2860,8 @@ function buildNumpad() {
   $('#numpadKeys').replaceChildren(...keys.map((k) =>
     el('button', {
       type: 'button', class: 'num-key' + (k === 'del' ? ' del' : ''), 'aria-label': k === 'del' ? 'Borrar' : k === ',' ? 'Coma' : k,
-      onclick: () => pressNumKey(k),
-    }, k === 'del' ? '⌫' : k)));
+    }, k === 'del' ? lineIcon('backspace') : k)));
+  $$('#numpadKeys .num-key').forEach((b, i) => quickTap(b, () => pressNumKey(keys[i])));
 }
 
 function renderInvForm() {
@@ -2876,12 +2935,13 @@ function updateSharedLook() {
   const other = partnerOf();
   const title = $('#sheetTitle');
   if (!view.editingId && !view.editingInvId && !editing) {
-    title.textContent = view.editingRuleId ? 'Editar fijo' : isRuleForm() ? (on ? 'Fijo compartido' : 'Nuevo fijo') : on ? `${view.sharePct === HALF ? 'A medias' : 'Compartido'} con ${other.name}` : 'Nuevo';
+    title.textContent = view.editingRuleId ? 'Editar fijo' : isRuleForm() ? (on ? 'Fijo compartido' : 'Nuevo fijo') : on ? `${view.sharePct === HALF ? 'A medias' : 'Compartido'} con ${other.name}` : { expense: 'Nuevo gasto', income: 'Nuevo ingreso', investment: 'Nueva inversión' }[view.formType];
   }
   // En un fijo compartido hay cinco botones: textos cortos para que quepan
   const tight = on && isRuleForm();
   $('#quickRow').classList.toggle('tight', tight);
-  $('#quickShare').textContent = on ? `👥 ${tight ? '' : 'Con '}${other.name}` : '👥 Compartir';
+  $('#quickRow').classList.toggle('crowd', on || isRuleForm());
+  chipLabel($('#quickShare'), 'people', on ? `${tight ? '' : 'Con '}${other.name}` : 'Compartir');
   const base = $('#saveBtn').textContent;
   const rule = isRuleForm();
   if (!on) {
@@ -3529,7 +3589,7 @@ function setSheetDisabled(disabled) {
   $$('#txForm input, #txForm select').forEach((i) => { i.disabled = disabled; });
   $$('#opSeg button, #assetSeg button').forEach((b) => { b.disabled = disabled; });
   $('#saveBtn').hidden = disabled;
-  $('#cancelBtn').textContent = disabled ? 'Cerrar' : 'Cancelar';
+  $('#cancelBtn').setAttribute('aria-label', disabled ? 'Cerrar' : 'Cancelar');
 }
 
 function resetSheet() {
@@ -3736,9 +3796,14 @@ function openRuleSheet(rule = null) {
   $('#txForm').scrollTop = 0;
 }
 
-function closeSheet() {
-  ghostOut($('#backdrop'));
-  $('#backdrop').hidden = true;
+/** saved: se acaba de guardar; la hoja enseña un ✓ un instante antes de bajar (los datos ya están guardados). */
+function closeSheet(saved = false) {
+  const back = $('#backdrop'), drop = back.classList.contains('drop'); // salió del botón +: vuelve a él
+  if (drop) aimDrop(back, $('#fab'));
+  const ghost = saved === true ? ghostSaved(back) : ghostOut(back, drop ? DROP_MS : undefined);
+  if (drop) dropBack(ghost, $('#fab'), saved === true ? SAVED_MS : 0);
+  back.classList.remove('drop');
+  back.hidden = true;
   unlockScroll();
   document.activeElement && document.activeElement.blur();
   resetSheet();
@@ -3748,10 +3813,11 @@ function showFormError(msg) {
   const e = $('#formError');
   e.textContent = msg;
   e.hidden = false;
+  if (msg.startsWith('Introduce un importe') && !$('#amountPanel').hidden) shake($('.amount-box'));
   // Solo se mueve el panel (scrollIntoView puede descolocar la página en iOS), y por encima del teclado numérico
   const sheet = e.closest('.sheet');
   const limit = $('#numpad').hidden ? sheet.getBoundingClientRect().bottom : $('#numpad').getBoundingClientRect().top;
-  const top = sheet.querySelector('.sheet-header').getBoundingClientRect().bottom;
+  const top = (sheet.querySelector('.form-hero') || sheet.querySelector('.sheet-header')).getBoundingClientRect().bottom;
   const box = e.getBoundingClientRect();
   if (box.bottom > limit) sheet.scrollTop += box.bottom - limit + 8;
   else if (box.top < top) sheet.scrollTop -= top - box.top + 8;
@@ -3770,7 +3836,7 @@ async function saveForm() {
     let result = false;
     const done = await withSharedGuard(() => { result = saveSharedEdit(); if (result) save(); });
     if (!result) return; // falta algún dato: el formulario sigue abierto
-    closeSheet();
+    closeSheet(true);
     render();
     if (done && result === 'proposed') {
       appAlert(`${partnerOf().name} recibirá una notificación para aceptarlo o rechazarlo. Mientras tanto, el gasto se queda como estaba.`, 'Cambio enviado');
@@ -3786,7 +3852,7 @@ async function saveForm() {
     const action = () => { ok = saveRule(note); if (ok) save(); };
     if (touchesShared) await withSharedGuard(action); else action();
     if (!ok) return;
-    closeSheet();
+    closeSheet(true);
     render();
     showFlashed();
     return;
@@ -3824,7 +3890,7 @@ async function saveForm() {
   save();
   view.month = date.slice(0, 7); // muestra el mes de lo que se acaba de guardar
   if (view.formType === 'investment') view.invOpen = true; // las inversiones del mes van plegadas
-  closeSheet();
+  closeSheet(true);
   render();
   showFlashed();
 }
@@ -4410,8 +4476,11 @@ let updateReady = false; // ya está descargada una versión nueva; falta recarg
 function applyUpdate() {
   if (!updateReady || $('#lockScreen').hidden) return;
   if ($('#loginEmail').value || $('#loginPass').value) return;
-  if (lockState.pin || lockState.busy) return; // a medio teclear el PIN: se aplicará en el próximo bloqueo
+  if (lockState.pin || lockState.busy || lockState.touched) return; // ya se está tecleando el PIN: se aplicará en el próximo bloqueo
   updateReady = false;
+  // Sin teclado mientras se recarga: lo que se tecleara ahora se perdería
+  $('#lockWait').textContent = 'Actualizando la app…';
+  showLockPanel('lockLoading');
   location.reload();
 }
 
@@ -4523,6 +4592,7 @@ function blockZoom() {
 /* ---------- Eventos ---------- */
 function bindEvents() {
   blockZoom();
+  watchScroll();
   $$('.segmented').forEach(slidingThumb);
   $('.search-open span').replaceChildren(lineIcon('search'));
   swipeToDelete($('#txList'), '.mini-tx', deleteBySwipe);
@@ -4545,14 +4615,18 @@ function bindEvents() {
     openSheet();
     // Desde Compartidos, el gasto nuevo ya viene marcado para compartir
     if (view.tab === 'shared') { $('#shareToggle').checked = true; updateShareUI(); updateQuickUI(); }
+    dropOpen($('#backdrop'), $('#fab'));
   });
   $('#shareToggle').addEventListener('change', () => { updateShareUI(); updateQuickUI(); });
   $('#amountInput').addEventListener('input', () => {
     view.amountFresh = false;
-    $('#amountInput').classList.remove('fresh');
+    $('#amountFit').classList.remove('fresh');
+    fitAmount();
     updateShareUI();
   });
   buildNumpad();
+  $('#cancelBtn').replaceChildren(lineIcon('close'));
+  $('#lockBack').replaceChildren(lineIcon('back'));
   dragToScroll($('#freqRow'));
   // Al tocar cualquier otra cosa se deja de escribir la nota y vuelve el teclado numérico
   $('#txForm').addEventListener('click', (e) => {
@@ -4604,7 +4678,7 @@ function bindEvents() {
   $('#pinForm').addEventListener('submit', changePin);
   document.addEventListener('keydown', (e) => {
     if ($('#lockScreen').hidden || !lockState.pick) return;
-    if (/^\d$/.test(e.key)) pinKey(e.key);
+    if (/^\d$/.test(e.key)) { pinKey(e.key); pressLook($$('#keypad .key').find((b) => b.textContent === e.key)); }
     else if (e.key === 'Backspace') pinKey('del');
     else if (e.key === 'Escape' && !$('#lockBack').hidden) showLockChoose(); // dispositivo vinculado: solo su perfil
   });
