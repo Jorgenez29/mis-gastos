@@ -67,7 +67,7 @@ function ghostSaved(node) {
 /* ---------- La hoja sale del botón + como una gota y, al cerrarse, vuelve a él ----------
  * Todo lo que se mueve es tamaño, posición y transparencia (transform y opacity): es lo único que el
  * iPhone anima con la gráfica, sin repintar en cada fotograma. Por eso la gota es una pieza aparte, de
- * cristal y con la silueta ya hecha, que crece desde el botón, y la hoja aparece entera dentro de ella.
+ * cristal y con la silueta ya hecha, que crece desde el botón, y la hoja aparece dentro sin moverse.
  */
 const DROP_IN_MS = 460, DROP_MS = 340;
 const DROP_FRAMES = 24;
@@ -136,13 +136,14 @@ function dropRun(backdrop, btn, closing, delay = 0, from = 0) {
     const t = i / DROP_FRAMES, [sx, sy] = dropScale(closing ? 1 - t : t, { w, h, r });
     grow.push({ transform: `scale(${sx.toFixed(4)}, ${sy.toFixed(4)})` });
   }
-  const start = `translateY(${closing ? sheet.style.getPropertyValue('--drag') || '0px' : '0px'})`; // si se arrastraba, sigue desde ahí
-  sheet.style.transformOrigin = `${x.toFixed(1)}px ${y.toFixed(1)}px`;
+  const start = `translateY(${sheet.style.getPropertyValue('--drag') || '0px'})`; // si se arrastraba, se va desde ahí
+  if (closing) sheet.style.transformOrigin = `${x.toFixed(1)}px ${y.toFixed(1)}px`;
   const anims = [
     drop.animate(grow, time),
     sheet.animate(closing
       ? [{ opacity: 1, transform: `${start} scale(1)`, easing: 'ease-in' }, { opacity: 0, transform: 'translateY(0px) scale(.94)', offset: 0.46 }, { opacity: 0, transform: 'translateY(0px) scale(.94)' }]
-      : [{ opacity: 0, transform: `${start} scale(.94)` }, { opacity: 0, transform: `${start} scale(.94)`, offset: 0.36, easing: 'cubic-bezier(.3, .4, .3, 1)' }, { opacity: 1, transform: 'translateY(0px) scale(1)', offset: 0.88 }, { opacity: 1, transform: 'translateY(0px) scale(1)' }], time),
+      // Al abrir solo aparece, ya en su sitio: si se moviera, los números bailarían hasta colocarse
+      : [{ opacity: 0 }, { opacity: 0, offset: 0.34, easing: 'cubic-bezier(.3, .4, .3, 1)' }, { opacity: 1, offset: 0.86 }, { opacity: 1 }], time),
     backdrop.animate([{ opacity: closing ? 1 : 0 }, { opacity: closing ? 0 : 1 }], { ...time, easing: 'ease-out', pseudoElement: '::before' }),
   ];
   if (from) anims.forEach((a) => { a.currentTime = delay + from * time.duration; });
@@ -155,7 +156,6 @@ function dropDone(backdrop) {
   (backdrop.dropAnims || []).forEach((a) => { a.onfinish = null; a.cancel(); });
   backdrop.dropAnims = null;
   backdrop.querySelectorAll('.drop-frame').forEach((f) => f.remove());
-  backdrop.querySelector('.sheet').style.transformOrigin = '';
   backdrop.classList.remove('dropping');
 }
 function dropOpen(backdrop, btn) {
