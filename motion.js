@@ -8,6 +8,8 @@
  * ========================================================= */
 
 const motionOff = matchMedia('(prefers-reduced-motion: reduce)');
+/* Tablet y ordenador: las hojas son ventanas en el centro. La misma medida que en styles.css. */
+const roomy = matchMedia('(min-width: 744px) and (min-height: 500px)');
 const motionOk = () => !motionOff.matches && document.visibilityState === 'visible';
 
 let enterTimer = null, enterAt = 0;
@@ -159,7 +161,7 @@ function dropDone(backdrop) {
   backdrop.classList.remove('dropping');
 }
 function dropOpen(backdrop, btn) {
-  if (!motionOk()) return;
+  if (!motionOk() || roomy.matches) return; // en una ventana centrada no hay gota: aparece en su sitio
   backdrop.classList.add('drop', 'dropping');
   dropRun(backdrop, btn, false);
 }
@@ -232,7 +234,8 @@ function showFlashed() {
   if (!row) return;
   const r = row.getBoundingClientRect();
   const top = [...document.querySelectorAll('.topbar')].reduce((a, h) => Math.max(a, h.getBoundingClientRect().bottom), 0);
-  const bottom = document.querySelector('.tabbar').getBoundingClientRect().top;
+  const bar = document.querySelector('.tabbar').getBoundingClientRect().top;
+  const bottom = bar > innerHeight / 2 ? bar : innerHeight; // en pantallas anchas el menú está a la izquierda
   if (r.top >= top && r.bottom <= bottom) return;
   window.scrollBy({ top: r.top + r.height / 2 - (top + bottom) / 2, behavior: motionOk() ? 'smooth' : 'auto' });
 }
@@ -258,7 +261,7 @@ function dragToClose(backdrop, close) {
   let y0 = 0, t0 = 0, dy = 0, id = null;
   const set = (v) => { dy = v; sheet.style.transform = v ? `translateY(${v}px)` : ''; };
   head.addEventListener('pointerdown', (e) => {
-    if (e.target.closest('button, input, .freq-row') || (e.pointerType === 'mouse' && e.button)) return;
+    if (roomy.matches || e.target.closest('button, input, .freq-row') || (e.pointerType === 'mouse' && e.button)) return;
     id = e.pointerId; y0 = e.clientY; t0 = performance.now();
     sheet.style.transition = 'none';
     head.setPointerCapture(id);

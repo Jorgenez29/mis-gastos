@@ -196,7 +196,7 @@ async function cloudLogin(ev) {
 
 async function useWithoutCloud() {
   const ok = await appConfirm(
-    'Los datos se guardarán solo en este iPhone y no se sincronizarán con el otro. Puedes activar la nube más tarde en Ajustes.',
+    `Los datos se guardarán solo en este ${DEVICE} y no se sincronizarán con el otro. Puedes activar la nube más tarde en Ajustes.`,
     { title: '¿Usar sin sincronizar?', ok: 'Usar sin nube' });
   if (!ok) return;
   cloud.localOnly = true;
@@ -215,8 +215,8 @@ async function cloudSignOut() {
     return appAlert('Hay cambios hechos en este dispositivo que aún no se han subido a la nube. Conéctate a internet, espera a que ponga «Sincronizado» e inténtalo de nuevo.', 'Quedan cambios por subir');
   }
   const ok = await appConfirm(
-    'Tus datos siguen guardados en la nube. Se borrará todo lo guardado en este iPhone y, para volver a usar la app aquí, tendrás que iniciar sesión otra vez.',
-    { title: '¿Cerrar sesión en este iPhone?', ok: 'Cerrar sesión', danger: true });
+    `Tus datos siguen guardados en la nube. Se borrará todo lo guardado en este ${DEVICE} y, para volver a usar la app aquí, tendrás que iniciar sesión otra vez.`,
+    { title: `¿Cerrar sesión en este ${DEVICE}?`, ok: 'Cerrar sesión', danger: true });
   if (!ok) return;
   const key = profile && profile.key;
   cloudStop();
@@ -686,8 +686,8 @@ function renderSyncStatus() {
   $('#syncAccountRow').hidden = !(cloudMode() && cloud.user);
   if (cloud.user) $('#syncAccount').textContent = cloud.user.email || '';
   let text;
-  if (!cloud.configured) text = 'Solo en este iPhone (nube sin configurar)';
-  else if (cloud.localOnly) text = 'Solo en este iPhone';
+  if (!cloud.configured) text = `Solo en este ${DEVICE} (nube sin configurar)`;
+  else if (cloud.localOnly) text = `Solo en este ${DEVICE}`;
   else if (cloud.status === 'error') text = '⚠️ Sin acceso a la nube';
   else if (!navigator.onLine || cloud.status === 'offline') text = '⏳ Sin conexión: se sincronizará al volver';
   else if (cloud.live) text = '✓ Sincronizado';

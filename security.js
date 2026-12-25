@@ -70,10 +70,10 @@ function renderSecurity() {
 
   const cloudOn = cloudMode() && cloud.user;
   $('#secBody').replaceChildren(
-    title('En este iPhone'),
+    title(`En este ${DEVICE}`),
     el('div', { class: 'card list-group' }, pinBox,
       check(window.isSecureContext, 'Conexión', window.isSecureContext ? 'La app se ha cargado cifrada (HTTPS).' : 'No está cifrada: abre la app desde su dirección de siempre.'),
-      check(true, 'Tus datos', cloudOn ? `En este iPhone y en la nube, con la cuenta ${cloud.user.email}.` : 'Solo en este iPhone. Haz copias de seguridad.'),
+      check(true, 'Tus datos', cloudOn ? `En este ${DEVICE} y en la nube, con la cuenta ${cloud.user.email}.` : `Solo en este ${DEVICE}. Haz copias de seguridad.`),
       check(true, 'Compras con la tarjeta', pays.key ? 'Encendido: tu atajo puede dejar compras.' : 'Apagado: nadie puede enviar compras.')),
 
     title('Cómo funciona'),
@@ -85,14 +85,14 @@ function renderSecurity() {
     el('div', { class: 'card sec-group' },
       more('🔑', 'Las dos contraseñas',
         p(b('La de tu cuenta '), '(email y contraseña) es la que abre la nube. La comprueba Google, que frena a quien prueba muchas seguidas. La app no la guarda: solo la pide la primera vez en cada iPhone.'),
-        p(b('El PIN de 4 cifras '), 'abre la app en este iPhone. No se sube a la nube ni sale en las copias, y aquí solo se guarda un resumen del que no se puede leer directamente. Cada 5 fallos hay que esperar: 30 segundos, 1 minuto, 5 y 15. Cerrar la app no se salta la espera.'),
+        p(b('El PIN de 4 cifras '), `abre la app en este ${DEVICE}. No se sube a la nube ni sale en las copias, y aquí solo se guarda un resumen del que no se puede leer directamente. Cada 5 fallos hay que esperar: 30 segundos, 1 minuto, 5 y 15. Cerrar la app no se salta la espera.`),
         p('La app pide el PIN al abrirla y si pasa más de 5 minutos en segundo plano.')),
       more('👥', 'Quién puede ver qué',
         p('Lo decide la nube en cada consulta, no la app. Aunque alguien modificase la app, la nube le diría que no.'),
         list('Tus gastos, ingresos, fijos, inversiones y ajustes: solo tu cuenta.', 'Los gastos compartidos y los pagos entre vosotros: los dos.', 'Sin iniciar sesión no se puede leer nada.')),
       more('🔒', 'Por dónde viajan y dónde se guardan',
         p('Todo viaja cifrado. En la nube, Google lo guarda cifrado en sus servidores. En el iPhone queda una copia para que la app funcione sin internet; la protege el cifrado del propio iPhone, si tiene código.'),
-        p('«Cerrar sesión en este iPhone» borra esa copia.')),
+        p(`«Cerrar sesión en este ${DEVICE}» borra esa copia.`)),
       more('💳', 'Las compras con la tarjeta', secFlow(),
         p('El atajo no lleva tu contraseña. Usa una dirección con 32 letras y números al azar, imposible de adivinar, que solo sirve para dejar compras: no para verlas, cambiarlas ni borrarlas.'),
         p('Solo viajan el importe y el nombre del comercio. Nada se apunta sin que tú lo confirmes, y al hacerlo se borra del buzón.')),

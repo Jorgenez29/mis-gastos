@@ -2375,3 +2375,108 @@ body.locked .app-deco { visibility: hidden; } /* detrás de la pantalla de entra
 .sec-level { float: right; margin: 0 0 4px 10px; padding: 2px 9px; border-radius: 10px; font-size: 12px; font-weight: 700; }
 .sec-level.mid { background: color-mix(in srgb, var(--warn) 24%, transparent); }
 .sec-level.low { background: color-mix(in srgb, var(--text) 9%, transparent); }
+
+/* =========================================================
+ * Tablet y ordenador. Todo lo de aquí abajo va dentro de media queries: el iPhone no cambia.
+ * - Desde 744 px (iPad mini en vertical): más ancho, dos columnas y las hojas como ventanas en el centro.
+ * - Desde 1024 px (tablet en horizontal, ordenador): además, el menú pasa a la izquierda.
+ * El alto mínimo deja fuera a los iPhone en horizontal. La primera medida también está en motion.js (roomy).
+ * ========================================================= */
+.fab-text, .nav-brand { display: none; }
+
+@media (min-width: 744px) and (min-height: 500px) {
+  :root { --page: 1000px; --gap: 20px; }
+  .topbar { padding-left: 24px; padding-right: 24px; }
+  .year-row, .month-grid { max-width: var(--page); }
+  .month-grid { grid-template-columns: repeat(12, 1fr); }
+  .topbar.title-only { gap: 10px; padding-left: max(24px, calc((100% - var(--page)) / 2)); padding-right: max(24px, calc((100% - var(--page)) / 2)); }
+  main { max-width: calc(var(--page) + 48px); padding-left: 24px; padding-right: 24px; }
+
+  /* Dos columnas */
+  .cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--gap); align-items: start; }
+  .col { min-width: 0; }
+  .tx-cols { gap: var(--gap); }
+  #fixedLists:has(.expense):has(.income, .investment) { display: grid; grid-template: auto 1fr / repeat(2, minmax(0, 1fr)); gap: 0 var(--gap); align-items: start; }
+  #fixedLists > .fixed-group { grid-column: 1; }
+  #fixedLists > .fixed-group.expense { grid-column: 2; grid-row: 1 / span 2; } /* los gastos, a la derecha; ingresos e inversiones, a la izquierda */
+  #fixedLists { margin-bottom: 20px; }
+  #fixedLists > .inv-note { grid-column: 1 / -1; }
+  #statsKpis .kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px 14px; }
+  .donut-mid strong { font-size: 18px; }
+  .tab-btn > span:last-child { font-size: 11px; letter-spacing: 0; }
+
+  /* Las hojas son ventanas en el centro */
+  .backdrop { align-items: center; padding: 24px; }
+  .sheet, #txForm.quick { max-width: 640px; max-height: min(100%, 860px); border-radius: 24px; animation: window-in .28s var(--ease-out); box-shadow: 0 24px 70px rgba(0, 0, 0, .35); }
+  #txForm, #txForm.quick { max-width: 520px; } /* también en catColumns (app.js) */
+  .search-sheet { height: min(100%, 860px); }
+  .sheet-header { touch-action: auto; }
+  .sheet-header::before { content: none; } /* no se arrastran para cerrar */
+  .ghost .sheet { animation: window-out .2s ease-in forwards; }
+  .undo-toast { bottom: calc(var(--tabbar-h) + var(--bar-gap) + 40px); }
+}
+@keyframes window-in { from { opacity: 0; transform: translateY(14px) scale(.97); } }
+@keyframes window-out { to { opacity: 0; transform: scale(.97); } }
+
+@media (min-width: 1024px) and (min-height: 500px) {
+  :root { --side: 228px; --page: 1120px; --gap: 24px; }
+  body { padding-left: var(--side); }
+  main { padding-bottom: 48px; }
+
+  /* Menú a la izquierda */
+  .tabbar {
+    left: 0; right: auto; top: 0; bottom: 0; width: var(--side); max-width: none; height: auto; margin: 0;
+    padding: calc(var(--safe-top) + 146px) 12px 16px; flex-direction: column; gap: 4px; border-radius: 0; overflow-y: auto;
+    box-shadow: inset -1px 0 0 color-mix(in srgb, var(--accent) 22%, transparent);
+    background: color-mix(in srgb, color-mix(in srgb, var(--accent) 8%, var(--card)) 88%, transparent);
+  }
+  .tabbar::before {
+    top: calc(var(--safe-top) + 146px + var(--tab, 0) * 50px); left: 12px; width: calc(100% - 24px); height: 46px; margin: 0; border-radius: 14px;
+    transition: top .42s var(--ease-spring);
+  }
+  .tab-btn, .tab-btn:nth-child(n) { flex: none; flex-direction: row; justify-content: flex-start; gap: 12px; height: 46px; margin: 0; padding: 0 14px; border-radius: 14px; }
+  .tab-btn .tab-icon { width: 22px; }
+  .tab-btn > span:last-child { font-size: 15px; font-weight: 600; letter-spacing: 0; }
+  .tab-btn.active, .tab-btn.active > span:last-child { color: #fff; }
+  .nav-brand { position: absolute; left: 24px; top: calc(var(--safe-top) + 22px); display: flex; align-items: center; gap: 10px; margin: 0; font-size: 18px; font-weight: 800; letter-spacing: -.01em; }
+  .nav-brand span { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 10px; background: var(--hero); color: #fff; font-size: 18px; }
+  .fab {
+    left: 12px; top: calc(var(--safe-top) + 76px); bottom: auto; width: calc(var(--side) - 24px); height: 50px; margin: 0; border-radius: 16px;
+    display: flex; align-items: center; justify-content: center; gap: 8px; background: var(--hero); color: #fff;
+    box-shadow: 0 6px 18px var(--hero-glow); -webkit-backdrop-filter: none; backdrop-filter: none;
+  }
+  .fab:active { transform: scale(.97); }
+  .fab .line-icon { width: 22px; height: 22px; }
+  .fab-text { display: inline; font-size: 16px; font-weight: 700; line-height: 1; }
+  .undo-toast { left: calc(var(--side) + 16px); bottom: 24px; }
+
+  /* El resumen a un lado y la lista al otro (el resumen se queda a la vista, más abajo) */
+  #tab-list:not([hidden]), #tab-shared:not([hidden]) { display: grid; grid-template-columns: minmax(300px, 360px) minmax(0, 1fr); gap: 0 var(--gap); align-items: start; }
+  #tab-list .tx-cols { margin-top: 12px; }
+  #sharedLists > .day-header:first-child { margin-top: 0; }
+}
+
+@media (min-width: 1024px) and (min-height: 760px) { /* en ventanas bajas no cabría entero */
+  .list-side { position: sticky; top: calc(var(--safe-top) + 110px); }
+  #sharedBalance { position: sticky; top: calc(var(--safe-top) + 80px); }
+}
+
+/* Con ratón: lo que se puede pulsar responde al pasar por encima */
+@media (hover: hover) and (pointer: fine) {
+  .mini-tx:hover, .tx:not(.waiting):hover, .row.link:hover, .sug-row:hover, .search-open:hover, .inv-fold-head:hover { background-color: color-mix(in srgb, var(--accent) 9%, var(--card)); }
+  .month-btn:not(.active):hover, .icon-btn:hover, .bell-btn:hover, .profile-btn:hover { background-color: color-mix(in srgb, var(--accent) 16%, var(--card)); }
+  .tab-btn:not(.active):hover { color: var(--accent); }
+  .fab:hover, .btn:hover, .numpad-save:hover { filter: brightness(1.06); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .sheet input:focus-visible, .list-group input:not(.switch):focus-visible { outline: none; }
+}
+/* Con ratón y teclado, el importe se escribe: sobran las teclas de la pantalla */
+@media (hover: hover) and (pointer: fine) and (min-width: 744px) and (min-height: 500px) {
+  html { scrollbar-gutter: stable; } /* al abrir una ventana, la página no se mueve de lado */
+  .numpad-keys { display: none; }
+  .numpad { --num-h: 40px !important; } /* sin teclas, sitio de sobra para el calendario y el reparto */
+}
+@media (hover: hover) and (pointer: fine) and (min-width: 744px) and (min-height: 500px) and (max-height: 700px) {
+  .backdrop { padding: 12px 24px; }
+  .numpad { --num-h: 33px !important; position: static; } /* si no cabe, se desplaza: que no tape los botones */
+}
