@@ -458,6 +458,29 @@ function pressLook(btn) {
   void btn.offsetWidth;
   btn.classList.add('press');
 }
+/**
+ * Lo pulsado actúa al apoyar el dedo, y con eso puede cambiar la pantalla antes de levantarlo (la última
+ * cifra del PIN abre los avisos). El clic de ese mismo toque caería en lo que haya aparecido debajo: se
+ * descarta. Otro toque ya cuenta con normalidad.
+ */
+function dropStrayClick(btn) {
+  let timer = null;
+  const end = () => {
+    clearTimeout(timer);
+    document.removeEventListener('click', onClick, true);
+    document.removeEventListener('pointerdown', end, true);
+    for (const type of ['pointerup', 'pointercancel']) document.removeEventListener(type, onUp, true);
+  };
+  const onUp = () => { clearTimeout(timer); timer = setTimeout(end, 500); };
+  const onClick = (e) => {
+    if (!e.detail) return; // con el teclado o desde el código: no viene de este toque
+    end();
+    if (!btn.contains(e.target)) { e.preventDefault(); e.stopPropagation(); }
+  };
+  document.addEventListener('click', onClick, true);
+  document.addEventListener('pointerdown', end, true);
+  for (const type of ['pointerup', 'pointercancel']) document.addEventListener(type, onUp, true);
+}
 function quickTap(btn, action) {
   let handled = false, timer = null;
   btn.addEventListener('pointerdown', (e) => {
@@ -465,6 +488,7 @@ function quickTap(btn, action) {
     clearTimeout(timer);
     handled = true;
     pressLook(btn);
+    dropStrayClick(btn);
     action();
   });
   for (const type of ['pointerup', 'pointercancel']) {
