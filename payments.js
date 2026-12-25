@@ -486,7 +486,7 @@ function renderPaySetup() {
       p('Si un comercio llega con un nombre raro, cámbialo con el lápiz: la próxima vez ya saldrá con el tuyo.'),
       p(b('Sí: '), 'pagos en tiendas con cualquier tarjeta de tu Cartera.'),
       p(b('No: '), 'lo que pagues con la tarjeta de plástico. Con las compras por internet no es seguro que salte.'),
-      can ? null : p('Para usarlo hace falta tener la sincronización activada y la sesión iniciada en este iPhone.'),
+      can ? null : p(`Para usarlo hace falta tener la sincronización activada y la sesión iniciada en este ${DEVICE}.`),
       can && !on ? el('button', { type: 'button', class: 'btn accept wide', disabled: !!pays.switching, onclick: payEnable }, 'Activar') : null),
     title('Así queda la automatización'),
     shortcutFigure(),
@@ -540,7 +540,7 @@ async function payChange(failed, job) {
   if (pays.switching) return;
   if (!payReady()) {
     renderPayStatus();
-    return appAlert(cloudMode() ? 'Comprueba que tienes internet e inténtalo de nuevo.' : 'Hace falta tener la sincronización activada y la sesión iniciada en este iPhone.', failed);
+    return appAlert(cloudMode() ? 'Comprueba que tienes internet e inténtalo de nuevo.' : `Hace falta tener la sincronización activada y la sesión iniciada en este ${DEVICE}.`, failed);
   }
   const turn = pays.turn;
   pays.switching = true;

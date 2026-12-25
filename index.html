@@ -56,10 +56,12 @@
   <main>
     <!-- Movimientos -->
     <section class="tab" id="tab-list">
+      <div class="list-side">
       <div id="backupReminder"></div>
       <button type="button" class="search-open" id="searchOpen"><span aria-hidden="true">🔍</span> Buscar en todos los movimientos</button>
       <div class="card summary" id="summary"></div>
       <div id="invMonth"></div>
+      </div>
       <div id="txList"></div>
     </section>
 
@@ -68,6 +70,8 @@
       <h2 class="stats-title" id="statsTitle"></h2>
       <div class="card" id="statsKpis"></div>
 
+      <div class="cols">
+      <div class="col">
       <h2 class="section-title">Comparado con la media</h2>
       <p class="section-note" id="avgNote"></p>
       <div class="card" id="statsCompare"></div>
@@ -79,6 +83,8 @@
       </div>
       <div class="card" id="catBreakdown"></div>
 
+      </div>
+      <div class="col">
       <h2 class="section-title">Ingresos por categoría</h2>
       <div class="card" id="incomeBreakdown"></div>
 
@@ -87,6 +93,8 @@
 
       <h2 class="section-title">Inversiones del mes</h2>
       <div class="card" id="statsInvest"></div>
+      </div>
+      </div>
 
     </section>
 
@@ -102,23 +110,31 @@
         <h2 class="stats-title">Resumen global</h2>
         <div class="card" id="globalKpis"></div>
 
+      <div class="cols">
+      <div class="col">
         <h2 class="section-title">Ingresos, gastos y ahorro por año</h2>
         <div class="card" id="globalChart"></div>
 
         <h2 class="section-title">Detalle por año</h2>
         <div class="card table-card" id="globalTable"></div>
 
+      </div>
+      <div class="col">
         <h2 class="section-title">Gastos por categoría en total</h2>
         <div class="card" id="globalCats"></div>
 
         <h2 class="section-title">Inversiones</h2>
         <div class="card" id="globalInvest"></div>
       </div>
+      </div>
+      </div>
 
       <div id="yearView">
       <h2 class="stats-title" id="yearTitle"></h2>
       <div class="card" id="yearKpis"></div>
 
+      <div class="cols">
+      <div class="col">
       <h2 class="section-title">Ingresos y gastos por mes</h2>
       <div class="card" id="yearChartMonths"></div>
 
@@ -128,11 +144,15 @@
       <h2 class="section-title">Gastos por categoría en el año</h2>
       <div class="card" id="yearCats"></div>
 
+      </div>
+      <div class="col">
       <h2 class="section-title">Detalle por mes</h2>
       <div class="card table-card" id="yearTable"></div>
 
       <h2 class="section-title">Inversiones</h2>
       <div class="card" id="yearInvest"></div>
+      </div>
+      </div>
       </div>
     </section>
 
@@ -152,10 +172,12 @@
     <!-- Ajustes -->
     <section class="tab" id="tab-settings" hidden>
       <div class="card install-hint" id="installHint" hidden>
-        <strong>Instálala en tu iPhone</strong>
+        <strong>Instálala en tu <span data-device>iPhone</span></strong>
         <p>En Safari pulsa <b>Compartir</b> <span aria-hidden="true">⬆︎</span> y luego <b>Añadir a pantalla de inicio</b>.</p>
       </div>
 
+      <div class="cols">
+      <div class="col">
       <h2 class="section-title">Perfil</h2>
       <div class="card list-group">
         <div class="row profile-row" id="profileCurrent"></div>
@@ -203,9 +225,11 @@
         <div class="row set-row"><span class="set-ico" style="--c:#2f80ed"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18.500a4 4 0 0 1-.4-8 5.5 5.5 0 0 1 10.6 1A3.5 3.5 0 0 1 17 18.500z"/></svg></span><span class="set-text">Estado</span><span class="row-value" id="syncStatus"></span></div>
         <div class="row set-row" id="syncAccountRow" hidden><span class="set-ico" style="--c:#6b7785"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 20a7.5 7.5 0 0 1 15 0"/></svg></span><span class="set-text">Cuenta</span><span class="row-value" id="syncAccount"></span></div>
         <button class="row link set-row" id="cloudEnable" hidden><span class="set-ico" style="--c:#2f80ed"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18.500a4 4 0 0 1-.4-8 5.5 5.5 0 0 1 10.6 1A3.5 3.5 0 0 1 17 18.500z"/></svg></span><span class="set-text">Activar sincronización</span></button>
-        <button class="row link set-row danger" id="cloudSignOut" hidden><span class="set-ico" style="--c:#d7263d"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4H6v16h8M11 12h9M17 9l3 3-3 3"/></svg></span><span class="set-text">Cerrar sesión en este iPhone</span></button>
+        <button class="row link set-row danger" id="cloudSignOut" hidden><span class="set-ico" style="--c:#d7263d"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4H6v16h8M11 12h9M17 9l3 3-3 3"/></svg></span><span class="set-text">Cerrar sesión en este <span data-device>iPhone</span></span></button>
       </div>
 
+      </div>
+      <div class="col">
       <h2 class="section-title">Compras con la tarjeta</h2>
       <div class="card list-group">
         <label class="row set-row"><span class="set-ico" style="--c:#0a7ea4"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 5.500h13a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2zM3.5 10h17M7 14.500h4"/></svg></span><span class="set-text">Traer mis compras a la app</span><input id="payToggle" type="checkbox" class="switch"></label>
@@ -234,6 +258,8 @@
         <button class="row link set-row" id="updateBtn"><span class="set-ico" style="--c:#1f9d63"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.300L19.5 9M19.5 4.500V9H15"/></svg></span><span class="set-text">Buscar actualizaciones</span></button>
       </div>
       <p class="footnote" id="statsFootnote"></p>
+      </div>
+      </div>
       <input type="file" id="importFile" accept="application/json,.json" hidden>
     </section>
   </main>
@@ -323,7 +349,7 @@
       </div>
       <div id="lockLogin" hidden>
         <h1 class="lock-title">Inicia sesión</h1>
-        <p class="lock-sub">Con tu cuenta de Mis Gastos. Solo hace falta la primera vez en este iPhone; después entrarás con tu PIN.</p>
+        <p class="lock-sub">Con tu cuenta de Mis Gastos. Solo hace falta la primera vez en este <span data-device>iPhone</span>; después entrarás con tu PIN.</p>
         <form id="loginForm" class="card list-group login-card" novalidate>
           <label class="row"><span>Email</span>
             <input id="loginEmail" type="email" inputmode="email" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
@@ -345,7 +371,7 @@
     </div>
   </div>
 
-  <button class="fab" id="fab" aria-label="Añadir movimiento"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+  <button class="fab" id="fab" aria-label="Añadir movimiento"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span class="fab-text">Añadir</span></button>
 
   <div class="undo-toast" id="undoToast" role="status" hidden></div>
 
@@ -356,6 +382,7 @@
     <button class="tab-btn" data-tab="fixed"><span class="tab-icon"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><g class="ti-turn"><path d="M4.5 11a7.5 7.5 0 0 1 13-4l2 2M19.5 4.5V9H15M19.5 13a7.5 7.5 0 0 1-13 4l-2-2M4.5 19.5V15H9"/></g><circle class="ti-k ti-core" cx="12" cy="12" r="2"/></svg></span><span>Fijos</span></button>
     <button class="tab-btn" data-tab="shared"><span class="tab-icon"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><g class="ti-pal2"><path d="M15.8 4.7a3.6 3.6 0 0 1 0 6.6M18 14.3a6.4 6.4 0 0 1 3.4 5.2"/></g><g class="ti-pal1"><circle class="ti-t" cx="9" cy="8" r="3.6"/><path class="ti-t" d="M2.6 19.5a6.4 6.4 0 0 1 12.8 0z"/></g></svg></span><span>Compartidos</span></button>
     <button class="tab-btn" data-tab="settings"><span class="tab-icon"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7.5h16M4 16.5h16"/><circle class="ti-k ti-knob1" cx="15" cy="7.5" r="2.8"/><circle class="ti-k ti-knob2" cx="9" cy="16.5" r="2.8"/></svg></span><span>Ajustes</span></button>
+    <p class="nav-brand" aria-hidden="true"><span>€</span>Mis Gastos</p>
   </nav>
 
   <!-- Hoja para añadir / editar -->

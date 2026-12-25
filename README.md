@@ -1,4 +1,4 @@
-# Mis Gastos (PWA para iPhone)
+# Mis Gastos (PWA para iPhone, tablet y navegador)
 
 App web instalable para registrar gastos e ingresos. Funciona sin conexión y guarda los datos en el dispositivo (y, si se activa, en la nube).
 
@@ -99,6 +99,13 @@ App web instalable para registrar gastos e ingresos. Funciona sin conexión y gu
 - PIN: cada 5 fallos seguidos hay que esperar 30 s, 1, 5 y 15 min. Se guarda en `gastos-pin-fallos`, así que cerrar la app no lo evita.
 - «Cerrar sesión en este iPhone» borra los datos locales y también la caché de Firestore (IndexedDB).
 - En el CSV, los textos que empiezan por `=`, `+`, `-` o `@` llevan un apóstrofo delante para que Excel no los tome por fórmulas.
+
+## Tablet y ordenador
+- Es la misma app y la misma dirección. El diseño se elige por el tamaño de la ventana, al final de `styles.css`; el iPhone queda
+  fuera de esas reglas (también en horizontal, por el alto mínimo de 500 px).
+- Desde 744 px de ancho: dos columnas, los 12 meses en una fila y las hojas como ventanas en el centro (`roomy`, en `motion.js`).
+- Desde 1024 px: menú y botón **Añadir** a la izquierda, y el resumen al lado de la lista.
+- Con ratón no sale el teclado numérico (el importe se escribe) y Escape cierra la ventana abierta.
 
 ## Probar en el PC
 ```

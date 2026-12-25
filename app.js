@@ -6,8 +6,13 @@
  * Importes en céntimos (enteros) para evitar errores de redondeo.
  * ========================================================= */
 
-const APP_VERSION = '46'; // el mismo número que CACHE en sw.js
+const APP_VERSION = '47'; // el mismo número que CACHE en sw.js
 const STORAGE_KEY = 'gastos-app-v1';
+
+/* Dónde se está usando, para los textos que lo nombran («en este iPhone»). El iPad se presenta como un Mac con pantalla táctil. */
+const DEVICE = /iPhone|iPod/.test(navigator.userAgent) ? 'iPhone'
+  : /iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1) ? 'iPad'
+    : 'dispositivo';
 
 /* Perfiles: cada uno con sus propios datos. Jorge conserva la clave original (los datos ya existentes). */
 const PROFILES = [
@@ -458,7 +463,7 @@ function saveLocalOnly() {
     localStorage.setItem(profile.key, JSON.stringify(state));
     return true;
   } catch (e) {
-    appAlert('Puede que el iPhone no tenga espacio libre. Detalle: ' + e.message, 'No se pudieron guardar los datos');
+    appAlert(`Puede que el ${DEVICE} no tenga espacio libre. Detalle: ` + e.message, 'No se pudieron guardar los datos');
     return false;
   }
 }
@@ -2481,7 +2486,7 @@ function renderSettings() {
       el('span', { class: 'tx-title' }, profile.name), el('span', { class: 'tx-note' }, 'Perfil activo')));
   }
   const standalone = window.navigator.standalone || matchMedia('(display-mode: standalone)').matches;
-  $('#installHint').hidden = standalone;
+  $('#installHint').hidden = standalone || DEVICE === 'dispositivo'; // las instrucciones son las de Safari en iPhone y iPad
   const lastCopy = profile && backupInfo().last;
   $('#lastBackup').textContent = lastCopy ? shortDate(dateToStr(new Date(lastCopy))) : 'Ninguna';
   const n = state.transactions.length;
@@ -2549,10 +2554,9 @@ function renderFixed() {
     ...sections.flatMap(([kind, label]) => {
       const rules = state.recurring.filter((r) => r.kind === kind).sort(order);
       if (!rules.length) return [];
-      return [
+      return [el('div', { class: 'fixed-group ' + kind },
         el('div', { class: 'day-header' }, el('span', {}, label), el('span', {}, `${fmt(sum(kind))} al mes`)),
-        el('div', { class: 'day-group' }, rules.map(ruleRow)),
-      ];
+        el('div', { class: 'day-group' }, rules.map(ruleRow)))];
     })
   );
   const pending = buys().filter((b) => b.pending).length;
@@ -2602,7 +2606,7 @@ function setFormType(type) {
  * el mayor divisor del número de categorías que deje botones de al menos 60 px.
  */
 function catColumns(n) {
-  const avail = Math.min(window.innerWidth, 640) - 32; // ancho útil de la hoja
+  const avail = (roomy.matches ? 520 : Math.min(window.innerWidth, 640)) - 32; // ancho útil de la hoja (el de styles.css)
   for (let c = n; c > 1; c--) {
     if (n % c === 0 && (avail - 8 * (c - 1)) / c >= 60) return c;
   }
@@ -4843,7 +4847,13 @@ function bindEvents() {
     }
   });
   $('#amountInput').addEventListener('input', () => { $('#formError').hidden = true; });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#backdrop').hidden) closeSheet(); });
+  // Escape cierra la hoja que esté encima (el formulario se abre sobre el buscador)
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    const open = [['#backdrop', closeSheet], ['#payBackdrop', closePaySetup], ['#secBackdrop', closeSecurity],
+      ['#notifBackdrop', closeNotifs], ['#searchBackdrop', closeSearch]].find(([id]) => !$(id).hidden);
+    if (open) open[1]();
+  });
 
   let resizeTimer;
   window.addEventListener('resize', () => {
@@ -4898,6 +4908,7 @@ function bindEvents() {
     closeNoteSug();
     if (isQuick() && !$('#backdrop').hidden) renderFrequent();
   }, 250));
+  $$('[data-device]').forEach((s) => { s.textContent = DEVICE; });
   $('#appVersion').textContent = APP_VERSION;
   applyTheme(localStorage.getItem(THEME_KEY) || '');
   $$('#themeSeg button').forEach((b) => b.addEventListener('click', () => setTheme(b.dataset.themeOpt)));
@@ -4921,7 +4932,7 @@ function fitViewport() {
   if (Math.abs(vv.width - fullView.w) > 1) fullView = { w: vv.width, h: 0 }; // se ha girado
   fullView.h = Math.max(fullView.h, vv.height);
   // Con el teclado de iOS abierto, ocupa el sitio del numérico y lo demás se queda donde estaba
-  $('#txForm').classList.toggle('kbd', fullView.h - vv.height > 120);
+  $('#txForm').classList.toggle('kbd', coarsePointer && fullView.h - vv.height > 120); // en el ordenador, solo es una ventana más baja
   const root = document.documentElement.style;
   root.setProperty('--vv-h', vv.height + 'px');
   root.setProperty('--vv-top', vv.offsetTop + 'px');
