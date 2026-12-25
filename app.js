@@ -6,7 +6,7 @@
  * Importes en céntimos (enteros) para evitar errores de redondeo.
  * ========================================================= */
 
-const APP_VERSION = '47'; // el mismo número que CACHE en sw.js
+const APP_VERSION = '48'; // el mismo número que CACHE en sw.js
 const STORAGE_KEY = 'gastos-app-v1';
 
 /* Dónde se está usando, para los textos que lo nombran («en este iPhone»). El iPad se presenta como un Mac con pantalla táctil. */
@@ -44,6 +44,8 @@ const CATEGORIES = {
     { id: 'estetica', name: 'Estética', icon: '💅', color: '#f472b6' },
     { id: 'viajes', name: 'Viajes', icon: '✈️', color: '#4f6bed' },
     { id: 'regalos', name: 'Regalos', icon: '🎁', color: '#f43f5e' },
+    { id: 'formacion', name: 'Formación', icon: '🎓', color: '#1d8a99' },
+    { id: 'impuestos', name: 'Impuestos', icon: '🏛️', color: '#92603a' },
     { id: 'otros', name: 'Otros', icon: '📦', color: '#8e8e93' },
   ],
   income: [
