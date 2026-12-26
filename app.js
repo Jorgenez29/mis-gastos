@@ -6,7 +6,7 @@
  * Importes en céntimos (enteros) para evitar errores de redondeo.
  * ========================================================= */
 
-const APP_VERSION = '48'; // el mismo número que CACHE en sw.js
+const APP_VERSION = '49'; // el mismo número que CACHE en sw.js
 const STORAGE_KEY = 'gastos-app-v1';
 
 /* Dónde se está usando, para los textos que lo nombran («en este iPhone»). El iPad se presenta como un Mac con pantalla táctil. */
@@ -841,6 +841,7 @@ function unlock(p) {
   shared = loadShared();
   view.month = todayStr().slice(0, 7);
   view.tab = 'list';
+  view.cmpOpen = false; // la comparación con otros años empieza siempre plegada
   syncShared(); // respuestas del otro perfil a mis gastos compartidos
   applyRecurring(); // fijos pendientes de este perfil
   $('#lockScreen').classList.remove('arrive');
@@ -1575,7 +1576,7 @@ function render() {
     if (b.dataset.tab === view.tab) $('.tabbar').style.setProperty('--tab', i); // el fondo se desliza hasta ella
   });
 
-  if (view.tab === 'list') { renderBackupReminder(); renderSummary(); renderInvMonth(); renderList(); }
+  if (view.tab === 'list') { renderBackupReminder(); renderSummary(); renderCompare(); renderInvMonth(); renderList(); }
   if (view.tab === 'stats') renderStats();
   if (!$('#searchBackdrop').hidden) renderSearch();
   if (view.tab === 'year') renderYear();
@@ -1714,6 +1715,156 @@ function renderInvMonth() {
     open ? el('div', { class: 'inv-fold-body' },
       ops.map(invRow),
       el('p', { class: 'inv-note' }, 'No cuentan como gasto; el beneficio o la pérdida de cada venta se apunta en Ingresos.')) : null));
+}
+
+/* ---------- Gasto acumulado del mes, comparado con el mismo mes de otros años ---------- */
+const CMP_YEARS = 4; // años anteriores que se comparan
+
+/**
+ * Gasto acumulado día a día del mes `ym` y del mismo mes de los años anteriores que tengan gastos.
+ * Cada serie: { year, ago (0 = el mes que se ve), sums: [céntimos hasta el día 1, 2…], last: último día que se dibuja }
+ */
+function compareData(ym) {
+  const [year, month] = ym.split('-');
+  const today = todayStr();
+  const list = [];
+  for (let ago = 0; ago <= CMP_YEARS; ago++) {
+    const m = `${year - ago}-${month}`;
+    const spent = txOfMonth(m).filter((t) => t.type === 'expense');
+    if (ago && !spent.length) continue;
+    const sums = Array(daysInMonth(m)).fill(0);
+    let last = 0;
+    for (const t of spent) {
+      const day = Number(t.date.slice(8, 10));
+      sums[day - 1] += t.amount;
+      last = Math.max(last, day);
+    }
+    for (let i = 1; i < sums.length; i++) sums[i] += sums[i - 1];
+    // Un mes terminado llega hasta el final; el actual, hasta hoy (o hasta lo último apuntado, si es posterior)
+    if (m < today.slice(0, 7)) last = sums.length;
+    else if (m === today.slice(0, 7)) last = Math.max(last, Number(today.slice(8, 10)));
+    list.push({ year: String(year - ago), ago, sums, last });
+  }
+  return list;
+}
+/** Acumulado hasta un día. Los febreros sin día 29 se quedan en su total. null = ese día no ha llegado. */
+const spentBy = (s, day) =>
+  (s.ago === 0 && day > s.last && s.last < s.sums.length ? null : s.sums[Math.min(day, s.sums.length) - 1]);
+
+function renderCompare() {
+  const box = $('#cmpMonth');
+  const data = compareData(view.month);
+  const [now, ...before] = data;
+  if (!before.length && !now.sums.some(Boolean)) { box.replaceChildren(); return; }
+
+  // Plegado: cómo va el mes frente al año más reciente con datos
+  let text = 'Sin gastos en este mes de otros años';
+  if (before.length) {
+    const running = now.last < now.sums.length;
+    const diff = now.last ? spentBy(now, now.last) - spentBy(before[0], now.last) : 0;
+    text = !now.last ? `Todavía sin gastos; mira ${before[0].year}`
+      : (running ? `A día ${now.last}, ` : '')
+        + (diff ? `${fmt(Math.abs(diff))} ${diff > 0 ? 'más' : 'menos'} que en ${before[0].year}` : `igual que en ${before[0].year}`);
+  }
+  const open = !!view.cmpOpen;
+  const body = open ? el('div', { class: 'inv-fold-body cmp-body' }) : null;
+  box.replaceChildren(el('div', { class: 'inv-fold' + (open ? ' open' : '') },
+    el('button', {
+      type: 'button', class: 'inv-fold-head', 'aria-expanded': String(open),
+      onclick: () => { view.cmpOpen = !open; renderCompare(); $('.cmp-body')?.classList.add('opening'); $('#cmpMonth .inv-fold-head').focus({ preventScroll: true }); },
+    },
+      el('span', { class: 'inv-fold-icon', 'aria-hidden': 'true' }, '📅'),
+      el('span', { class: 'inv-fold-main' },
+        el('strong', {}, 'Gasto comparado con otros años'),
+        el('small', {}, capitalize(text))),
+      el('span', { class: 'inv-fold-chev', 'aria-hidden': 'true' }, '›')),
+    body));
+  if (body) body.append(...compareChart(data, body.clientWidth - 28)); // 14px de margen a cada lado
+}
+
+/** Líneas del gasto acumulado y, debajo, la tabla con los importes del día que se toque (también hace de leyenda). */
+function compareChart(data, width) {
+  const W = Math.max(240, Math.floor(width)), H = 190;
+  const padL = 34, padR = 8, padT = 10, padB = 22;
+  const days = Math.max(...data.map((s) => s.sums.length));
+  const sc = niceScale(0, Math.max(...data.map((s) => (s.last ? s.sums[s.last - 1] : 0))));
+  const x = (day) => padL + ((day - 1) / (days - 1)) * (W - padL - padR);
+  const y = (v) => padT + (1 - v / sc.max) * (H - padT - padB);
+  const now = data[0];
+  const startDay = now.last || days;
+
+  const root = svg('svg', { viewBox: `0 0 ${W} ${H}`, width: W, height: H, class: 'chart-svg', 'aria-hidden': 'true' });
+  for (const t of sc.ticks) {
+    root.append(
+      svg('line', { x1: padL, x2: W - padR, y1: y(t), y2: y(t), class: 'grid' + (t === 0 ? ' zero' : '') }),
+      svg('text', { x: padL - 6, y: y(t) + 4, 'text-anchor': 'end', class: 'tick' }, fmtCompact(t)));
+  }
+  for (const d of [1, 5, 10, 15, 20, 25, days]) {
+    root.append(svg('text', { x: x(d), y: H - 5, 'text-anchor': 'middle', class: 'tick' }, d));
+  }
+  const cross = svg('line', { y1: padT, y2: H - padB, class: 'cmp-cross' });
+  root.append(cross);
+  // El mes que se ve va el último, para que quede por encima
+  for (const s of [...data].reverse()) {
+    if (!s.last) continue;
+    const points = s.sums.slice(0, s.last).map((v, i) => `${x(i + 1).toFixed(1)},${y(v).toFixed(1)}`);
+    root.append(svg('polyline', { points: points.join(' '), class: `cmp-line y${s.ago}` }));
+  }
+  const dots = [...data].reverse().map((s) => ({ s, dot: svg('circle', { r: s.ago ? 4 : 5, class: `cmp-dot y${s.ago}` }) }));
+  root.append(...dots.map((d) => d.dot));
+
+  const dayHead = el('th', { class: 'num' });
+  const rows = data.map((s) => ({ s, cell: el('td', { class: 'num' }) }));
+  const table = el('table', { class: 'data-table cmp-table' },
+    el('thead', {}, el('tr', {}, el('th', {}, 'Año'), dayHead, el('th', { class: 'num' }, 'Mes entero'))),
+    el('tbody', {}, rows.map(({ s, cell }) => el('tr', { class: s.ago ? '' : 'current' },
+      el('td', {}, cmpKey(s.ago), s.year),
+      cell,
+      el('td', { class: 'num' }, s.last < s.sums.length ? '—' : fmt(s.sums[s.sums.length - 1]))))));
+
+  const wrap = el('div', { class: 'chart-wrap cmp-wrap', tabindex: '0', role: 'slider', 'aria-label': 'Día del mes', 'aria-valuemin': '1', 'aria-valuemax': String(days) }, root);
+  let day = 0;
+  const pick = (d) => {
+    d = Math.min(days, Math.max(1, d));
+    if (d === day) return;
+    day = d;
+    for (const a of ['x1', 'x2']) cross.setAttribute(a, x(day));
+    for (const { s, dot } of dots) {
+      const v = spentBy(s, day);
+      dot.style.display = v == null ? 'none' : '';
+      if (v == null) continue;
+      dot.setAttribute('cx', x(Math.min(day, s.sums.length)));
+      dot.setAttribute('cy', y(v));
+    }
+    dayHead.textContent = `Hasta el día ${day}`;
+    for (const { s, cell } of rows) { const v = spentBy(s, day); cell.textContent = v == null ? '—' : fmt(v); }
+    wrap.setAttribute('aria-valuenow', day);
+    wrap.setAttribute('aria-valuetext', `Día ${day}. ` + data.map((s) => { const v = spentBy(s, day); return `${s.year}: ${v == null ? 'sin datos' : fmt(v)}`; }).join('. '));
+  };
+  const pickAt = (e) => pick(Math.round(1 + ((e.clientX - root.getBoundingClientRect().left - padL) / (W - padL - padR)) * (days - 1)));
+  wrap.addEventListener('pointerdown', pickAt);
+  wrap.addEventListener('pointermove', pickAt);
+  // Al sacar el ratón vuelve al día de hoy; con el dedo se queda en el que se ha tocado
+  wrap.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') pick(startDay); });
+  wrap.addEventListener('keydown', (e) => {
+    const to = { ArrowLeft: day - 1, ArrowDown: day - 1, ArrowRight: day + 1, ArrowUp: day + 1, Home: 1, End: days }[e.key];
+    if (to == null) return;
+    e.preventDefault();
+    pick(to);
+  });
+  pick(startDay);
+
+  return [
+    el('p', { class: 'chart-sub' }, `Total gastado desde el día 1 de ${monthName(view.month).toLowerCase()}`),
+    wrap, table,
+    el('p', { class: 'chart-hint' }, 'Toca o desliza sobre el gráfico para ver cada día.'),
+  ];
+}
+/** Muestra de la línea de cada año, igual que en el gráfico. */
+function cmpKey(ago) {
+  const key = svg('svg', { width: 18, height: 10, viewBox: '0 0 18 10', class: 'cmp-key', 'aria-hidden': 'true' });
+  key.append(svg('line', { x1: 2, x2: 16, y1: 5, y2: 5, class: `cmp-line y${ago}` }));
+  return key;
 }
 
 /** Lo invertido, vendido y ganado (o perdido) en unas operaciones. */
@@ -4857,10 +5008,17 @@ function bindEvents() {
     if (open) open[1]();
   });
 
-  let resizeTimer;
+  const side = $('.list-side');
+  if (window.ResizeObserver) new ResizeObserver(() => side.style.setProperty('--side-h', side.offsetHeight + 'px')).observe(side);
+
+  let resizeTimer, shownWidth = innerWidth;
   window.addEventListener('resize', () => {
     clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(() => { if (view.tab === 'year') renderYear(); }, 150);
+    resizeTimer = setTimeout(() => {
+      if (view.tab === 'year') renderYear();
+      if (view.tab === 'list' && innerWidth !== shownWidth) renderCompare(); // el teclado solo cambia el alto
+      shownWidth = innerWidth;
+    }, 150);
   });
 
   $('#budgetInput').addEventListener('change', (e) => {
