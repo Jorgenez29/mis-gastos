@@ -1482,6 +1482,29 @@ body.locked { overflow: hidden; }
 .inv-fold-body { border-top: 0.5px solid var(--separator); padding-bottom: 8px; }
 .inv-fold-body .inv-note { margin: 6px 14px 0; }
 
+/* Gasto comparado con otros años, en Movimientos: y0 es el mes que se ve; y1 a y4, uno a cuatro años antes.
+   Los dos más antiguos llevan además otro trazo, para no depender solo del color. */
+:root { --y0: #f47230; --y1: #257de0; --y2: #00b894; --y3: #6a4ce2; --y4: #ee7fac; }
+/* Oscuro: automático (según el sistema, salvo que se elija Claro) */
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) { --y0: #e76624; --y1: #338ced; --y2: #00a888; --y3: #9887ef; --y4: #e24d8b; }
+}
+/* Oscuro elegido en Ajustes */
+:root:where([data-theme="dark"]) { --y0: #e76624; --y1: #338ced; --y2: #00a888; --y3: #9887ef; --y4: #e24d8b; }
+.y0 { --y: var(--y0); } .y1 { --y: var(--y1); } .y2 { --y: var(--y2); } .y3 { --y: var(--y3); } .y4 { --y: var(--y4); }
+.cmp-body { padding: 10px 14px 12px; }
+.cmp-wrap { cursor: crosshair; }
+.cmp-line { fill: none; stroke: var(--y); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.cmp-line.y0 { stroke-width: 3.5; }
+.cmp-line.y3 { stroke-dasharray: 6 5; }
+.cmp-line.y4 { stroke-dasharray: .5 5; stroke-width: 2.5; }
+.cmp-dot { fill: var(--y); stroke: var(--card); stroke-width: 2; }
+.cmp-cross { stroke: var(--muted); stroke-width: 1; stroke-opacity: .6; }
+.cmp-key { margin-right: 6px; vertical-align: -1px; }
+.cmp-table { margin-top: 4px; }
+.cmp-table tbody tr:last-child td { border-bottom: 0; }
+.cmp-table tr.current td { font-weight: 700; }
+
 .invest-table { margin-top: 16px; }
 
 /* Apariencia elegida en Ajustes (sin elegir: la del sistema) */
@@ -2457,7 +2480,8 @@ body.locked .app-deco { visibility: hidden; } /* detrás de la pantalla de entra
 }
 
 @media (min-width: 1024px) and (min-height: 760px) { /* en ventanas bajas no cabría entero */
-  .list-side { position: sticky; top: calc(var(--safe-top) + 110px); }
+  /* Si con algo desplegado no cabe entero, sube con la página hasta que se ve el final y ahí se queda (--side-h: su alto, en app.js) */
+  .list-side { position: sticky; top: min(calc(var(--safe-top) + 110px), calc(100vh - var(--side-h, 0px) - 16px)); }
   #sharedBalance { position: sticky; top: calc(var(--safe-top) + 80px); }
 }
 
