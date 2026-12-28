@@ -1596,11 +1596,11 @@ html, body { touch-action: pan-x pan-y; }
 @keyframes enter { from { opacity: 0; transform: translate(var(--dx), var(--dy)); } }
 @keyframes grow-y { from { transform: scaleY(0); } }
 @keyframes grow-x { from { transform: scaleX(0); } }
-:root[data-enter] .tab > *:not(#yearView):not(#globalView):not(.list-main), :root[data-enter] .list-main > *:not(#txList), :root[data-enter] #yearView > *, :root[data-enter] #globalView > *,
+:root[data-enter] .tab > *:not(#yearView):not(#globalView):not(.list-main), :root[data-enter] #listPin > *, :root[data-enter] #yearView > *, :root[data-enter] #globalView > *,
 :root[data-enter] .week-group, :root[data-enter] #txList > .empty { animation: enter .42s var(--ease-out) backwards; }
 :root[data-enter] .tab > :nth-child(2), :root[data-enter] #yearView > :nth-child(2), :root[data-enter] #globalView > :nth-child(2) { animation-delay: .03s; }
 :root[data-enter] .tab > :nth-child(3), :root[data-enter] #yearView > :nth-child(3), :root[data-enter] #globalView > :nth-child(3) { animation-delay: .06s; }
-:root[data-enter] .tab > :nth-child(n+4), :root[data-enter] #yearView > :nth-child(n+4), :root[data-enter] #globalView > :nth-child(n+4), :root[data-enter] .list-main > * { animation-delay: .09s; }
+:root[data-enter] .tab > :nth-child(n+4), :root[data-enter] #yearView > :nth-child(n+4), :root[data-enter] #globalView > :nth-child(n+4), :root[data-enter] #listPin > * { animation-delay: .09s; }
 :root[data-enter] .week-group { animation-delay: .12s; }
 :root[data-enter] .week-group:nth-child(n+2) { animation-delay: .15s; }
 :root[data-enter] .chart-svg .bar { transform-box: fill-box; transform-origin: 50% 100%; animation: grow-y .55s var(--ease-out) .1s backwards; }
@@ -2432,16 +2432,18 @@ body.locked .app-deco { visibility: hidden; } /* detrás de la pantalla de entra
 /* =========================================================
  * Movimientos: calendario plegable, filtro y lista por semanas
  * ========================================================= */
-#listSeg { margin: 14px 0 0; padding: 3px; border-radius: 13px; background: var(--card); box-shadow: var(--card-shadow); --thumb-r: 10px; }
-#listSeg button { min-height: 40px; border-radius: 10px; font-weight: 600; }
-#listSeg.has-thumb::before { top: 3px; bottom: 3px; }
+#listSeg { margin: 8px 0 0; padding: 2px; border-radius: 11px; background: var(--card); box-shadow: var(--card-shadow); --thumb-r: 9px; }
+#listSeg button { min-height: 32px; padding: 0; border-radius: 9px; font-size: 13px; font-weight: 600; }
+#listPin { position: relative; }
 .list-main { min-width: 0; }
-.list-main.filtered { min-height: 100vh; min-height: 100dvh; } /* con la lista corta, el filtro no salta de sitio */
 .week-group { padding-top: 18px; }
-.week-head { display: flex; align-items: baseline; gap: 10px; margin: 0 6px 7px; font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.week-head { display: flex; align-items: center; gap: 6px; min-height: 26px; margin: 0 0 8px 6px; font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .week-head h2 { flex: 1; min-width: 0; margin: 0; font-size: 15px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; }
-#listSeg + #txList > .week-group:first-child { padding-top: 14px; }
-.week-head .none { color: var(--muted); font-weight: 500; }
+.week-head .none { margin-right: 6px; color: var(--muted); font-weight: 500; }
+.week-total { --k: var(--expense); display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px 0 4px; border-radius: 13px; background: color-mix(in srgb, var(--k) 13%, var(--card)); color: color-mix(in srgb, var(--k) 88%, var(--text)); font-size: 13px; font-weight: 800; letter-spacing: -0.01em; }
+.week-total.in { --k: var(--income); }
+.week-total i { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--k); color: #fff; font-size: 11px; font-style: normal; line-height: 1; }
+@media (max-width: 359px) { .week-total { padding-left: 10px; } .week-total i { display: none; } }
 .week-list .tx.hint { animation: hint 1.3s ease-in-out .35s; }
 @keyframes hint { 30%, 60% { background-color: color-mix(in srgb, var(--accent) 24%, var(--card)); } }
 .week-list { box-shadow: var(--card-shadow); }
@@ -2475,25 +2477,34 @@ body.locked .app-deco { visibility: hidden; } /* detrás de la pantalla de entra
 .cal-cell:active, .cal-week:active { transform: scale(.94); transition-duration: .06s; }
 .inv-fold-main small .cal-dot { margin-right: 2px; }
 
-/* Abierto, se queda arriba al bajar por la lista. En el iPhone ocupa el sitio de los meses, para que quepan más movimientos */
+/* El filtro se queda fijo al bajar por la lista; con el calendario abierto, los dos. En el iPhone el calendario
+   ocupa el sitio de los meses, para que quepan más movimientos. --bar-h, --pin-h y --seg-y las pone app.js */
+#calMonth .inv-fold { margin-top: 14px; }
 @media (min-height: 600px) {
-  #calMonth.open { position: sticky; top: calc(var(--safe-top) + 6px); z-index: 11; }
-  #calMonth.open .inv-fold { margin-top: 14px; box-shadow: var(--card-shadow); }
-  #calMonth.pinned::before {
-    content: ""; position: absolute; z-index: -1; inset: calc(-6px - var(--safe-top)) -16px -8px;
+  .list-main { --pin-top: calc(var(--bar-h, 110px) - var(--seg-y, 0px)); --end: 146px; } /* plegado: solo asoma el filtro */
+  .list-main:has(> .open) { --pin-top: calc(var(--safe-top) + 6px); }
+  #listPin { position: sticky; top: var(--pin-top); z-index: 9; }
+  #listPin.open { z-index: 11; }
+  #listPin.open .inv-fold { box-shadow: var(--card-shadow); }
+  #listPin.pinned::before {
+    content: ""; position: absolute; z-index: -1; inset: 0 -16px -8px;
     background: var(--bg); border-bottom: 0.5px solid var(--separator);
   }
+  #listPin.open.pinned::before { top: calc(-6px - var(--safe-top)); }
   /* Sitio para que también la última semana llegue arriba */
-  .list-main.with-cal .week-group:last-child { min-height: calc(100vh - var(--cal-h, 0px) - var(--safe-top) - var(--safe-bottom) - 160px); }
+  .list-main.roomy .week-group:last-child { min-height: calc(100vh - var(--pin-top) - var(--pin-h, 0px) - var(--safe-bottom) - var(--end)); }
 }
 @media (min-width: 744px) and (min-height: 500px) {
   .cal-row { grid-template-columns: repeat(7, minmax(0, 1fr)) 84px; gap: 6px; }
   .cal-week { font-size: 15px; }
 }
 @media (min-width: 744px) and (min-height: 760px) { /* aquí caben los meses y el calendario */
-  #calMonth.open { top: var(--bar-h, 110px); z-index: 9; }
-  #calMonth.pinned::before { inset: 0 -12px -8px; }
+  .list-main:has(> .open) { --pin-top: var(--bar-h, 110px); }
+  #listPin.open { z-index: 9; }
+  #listPin.pinned::before { inset: 0 -12px -8px; }
+  #listPin.open.pinned::before { top: 0; }
 }
 @media (min-width: 1024px) and (min-height: 500px) {
-  .list-main > #calMonth > .inv-fold { margin-top: 0; }
+  .list-main { --end: 48px; }
+  #calMonth .inv-fold { margin-top: 0; }
 }
