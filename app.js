@@ -53,6 +53,7 @@ const CATEGORIES = {
     { id: 'flexible', name: 'Retribución flexible', icon: '🎫', color: '#ff9f0a' },
     { id: 'extra', name: 'Extra', icon: '💰', color: '#30b0c7' },
     { id: 'inversiones', name: 'Inversiones', icon: '📊', color: '#5856d6' },
+    { id: 'dividendos', name: 'Dividendos', icon: '🪙', color: '#a2845e' },
     { id: 'regalos-ing', name: 'Regalos', icon: '🎁', color: '#f43f5e' }, // los recibidos; los que se hacen son 'regalos'
     { id: 'otros-ing', name: 'Otros', icon: '📥', color: '#8e8e93' },
   ],
@@ -2765,12 +2766,12 @@ function setFormType(type) {
 
 /**
  * Columnas de la rejilla de categorías para que todas las filas queden completas:
- * el mayor divisor del número de categorías que deje botones de al menos 60 px.
+ * el mayor divisor del número de categorías que deje botones de al menos 64 px.
  */
 function catColumns(n) {
   const avail = (roomy.matches ? 520 : Math.min(window.innerWidth, 640)) - 32; // ancho útil de la hoja (el de styles.css)
   for (let c = n; c > 1; c--) {
-    if (n % c === 0 && (avail - 8 * (c - 1)) / c >= 60) return c;
+    if (n % c === 0 && (avail - 8 * (c - 1)) / c >= 64) return c;
   }
   return 0;
 }
