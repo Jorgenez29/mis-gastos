@@ -16,6 +16,7 @@ let enterTimer = null, enterAt = 0;
 /** Anima la entrada de la pantalla actual. dir: 1 desde la derecha, -1 desde la izquierda, 0 desde abajo. */
 function playEnter(dir = 0) {
   const root = document.documentElement;
+  closeTurn();
   delete root.dataset.enter;
   if (!motionOk()) return;
   void root.offsetWidth; // reinicia la animación si se toca muy seguido
@@ -285,26 +286,24 @@ function dragToClose(backdrop, close) {
 }
 
 /**
- * Deslizar una fila a la izquierda: enseña «Borrar»; si se arrastra casi entera, la borra al soltar.
+ * Mantener pulsada una fila enseña «Borrar» (con ratón, también el botón derecho). Solo se borra al tocar el botón.
+ * Deslizar queda libre para cambiar de mes (swipePages).
  * remove(id, leave): leave() anima la salida de la fila y avisa cuando ha terminado.
  */
-const SWIPE_OPEN = 76;
-function swipeToDelete(list, rowSel, remove) {
-  let row = null, back = null;   // fila abierta o que se está arrastrando, y el fondo rojo que hay detrás
-  let id = null, x0 = 0, y0 = 0, base = 0, dx = 0, moving = false, swallow = false;
+const DEL_OPEN = 76, HOLD_MS = 420;
+function holdToDelete(list, rowSel, remove) {
+  let row = null, back = null; // fila abierta y el fondo rojo que hay detrás
+  let id = null, x0 = 0, y0 = 0, timer = null, swallow = false;
 
-  const place = (x, animate) => {
-    dx = x;
-    row.style.transition = animate ? 'transform .28s var(--ease-out)' : 'none';
+  const place = (x) => {
+    row.style.transition = 'transform .32s var(--ease-spring)';
     row.style.transform = x ? `translateX(${x}px)` : '';
     back.style.setProperty('--open', -x + 'px');
-    back.classList.toggle('full', -x > fullAt());
   };
-  const fullAt = () => Math.max(SWIPE_OPEN + 30, row.offsetWidth * 0.68);
   const shut = (animate = true) => {
     if (!row) return;
     const r = row, b = back;
-    if (r.isConnected && animate) place(0, true);
+    if (r.isConnected && animate) place(0);
     row = back = null;
     setTimeout(() => { b.remove(); if (r !== row) { r.style.transition = ''; r.style.transform = ''; r.classList.remove('swiping'); } }, animate ? 280 : 0);
   };
@@ -339,50 +338,230 @@ function swipeToDelete(list, rowSel, remove) {
     back.style.height = r.offsetHeight + 'px';
     back.addEventListener('click', erase);
     r.after(back);
+    void r.offsetWidth; // para que se vea abrirse
+    place(-DEL_OPEN);
+    swallow = true; // al levantar el dedo no se abre el movimiento
   };
 
+  const hold = () => { clearTimeout(timer); id = null; };
   document.addEventListener('pointerdown', (e) => {
+    hold();
     swallow = false;
     if (row && !row.isConnected) row = back = null; // la lista se ha vuelto a pintar
-    if (row && !row.contains(e.target) && !back.contains(e.target)) shut();
     const r = e.target.closest(rowSel);
-    if (!r || !list.contains(r) || (e.pointerType === 'mouse' && e.button) || !e.isPrimary) return;
-    id = e.pointerId; x0 = e.clientX; y0 = e.clientY; moving = false;
-    base = r === row ? dx : 0;
-    if (r === row) swallow = true; // tocar una fila abierta solo la cierra
+    if (row && !back.contains(e.target)) { shut(); swallow = !!r; return; } // con una abierta, el primer toque solo la cierra
+    if (!r || !list.contains(r) || e.button || !e.isPrimary) return;
+    id = e.pointerId; x0 = e.clientX; y0 = e.clientY;
+    timer = setTimeout(() => { id = null; if (r.isConnected) open(r); }, HOLD_MS);
   });
   document.addEventListener('pointermove', (e) => {
-    if (e.pointerId !== id) return;
-    const mx = e.clientX - x0, my = e.clientY - y0;
-    if (!moving) {
-      if (Math.abs(my) > 10 && Math.abs(my) > Math.abs(mx)) { id = null; return; }
-      if (Math.abs(mx) < 10 || (mx > 0 && !base)) return;
-      const r = document.elementFromPoint(x0, y0)?.closest(rowSel) || row;
-      if (!r) { id = null; return; }
-      if (r !== row) open(r);
-      moving = swallow = true;
-    }
-    if (!row || !row.isConnected) { id = null; moving = false; return; }
-    place(Math.min(0, base + mx), false);
+    if (e.pointerId === id && Math.hypot(e.clientX - x0, e.clientY - y0) > 9) hold(); // está deslizando
   });
-  const end = (e) => {
-    if (e.pointerId !== id) return;
-    id = null;
-    if (!row || !row.isConnected) return;
-    if (!moving) { if (swallow) shut(); return; }
-    moving = false;
-    if (e.type === 'pointerup' && -dx > fullAt()) erase();
-    else if (e.type === 'pointerup' && -dx > SWIPE_OPEN / 2) place(-SWIPE_OPEN, true);
-    else shut();
-  };
-  document.addEventListener('pointerup', end);
-  document.addEventListener('pointercancel', end);
-  // Al soltar tras deslizar no se abre el movimiento
+  document.addEventListener('pointerup', hold);
+  document.addEventListener('pointercancel', hold);
+  list.addEventListener('contextmenu', (e) => {
+    const r = e.target.closest(rowSel);
+    if (!r) return;
+    e.preventDefault();
+    hold();
+    if (r !== row) open(r);
+  });
   list.addEventListener('click', (e) => {
     if (!swallow || e.target.closest('.swipe-del')) return;
     swallow = false;
     e.stopPropagation(); e.preventDefault();
   }, true);
+}
+
+/* ---------- Cambio de mes o de año: como pasar una página ----------
+ * Lo pesado (pintar el mes nuevo) se hace al empezar, no al soltar. Lo que se mueve son dos copias de lo que se ve,
+ * la página de antes y la nueva; debajo, la de verdad ya está en su sitio, y se descubre al terminar. Así el dedo
+ * solo arrastra dos capas ya pintadas y no hay saltos aunque la lista cambie de altura o de posición. */
+const PAGE_WRAPS = '.list-side, .list-main, #txList, .cols, .col, #yearView, #globalView'; // lo de dentro se copia caja a caja
+let turn = null; // { dir, tab, width, old, fresh, p, undo, back }; back: al terminar se queda en la de antes
+
+/** Copia de lo que se ve de la pestaña, cada caja en su sitio exacto. */
+function pageCopy(tab) {
+  const area = document.querySelector('.topbar:not([hidden])').getBoundingClientRect();
+  const pin = tab.querySelector('#listPin:not([hidden])'), over = pin && pin.getBoundingClientRect().top < area.bottom;
+  const z = over ? Number(getComputedStyle(pin).zIndex) || 0 : 0;
+  // El calendario fijo tapa los meses: la copia, también, y lo que ya ha pasado por debajo no se copia
+  const top = z > 10 ? pin.getBoundingClientRect().top : 0;
+  const page = document.createElement('div'), boxes = [];
+  page.className = 'page-turn';
+  page.inert = true;
+  page.setAttribute('aria-hidden', 'true');
+  Object.assign(page.style, { left: `${area.left}px`, width: `${area.width}px`, zIndex: Math.max(z, 5) });
+  const copy = (node, into) => {
+    if (node.hidden) return;
+    const r = node.getBoundingClientRect();
+    if (r.bottom < top || r.top > innerHeight) return;
+    if (node === tab || node.matches(PAGE_WRAPS)) {
+      const wrap = node.cloneNode(false); // sin caja propia: solo para que valgan los mismos estilos
+      wrap.style.display = 'contents';
+      for (const n of node.children) copy(n, wrap);
+      into.append(wrap);
+    } else if (r.height) {
+      const box = node.cloneNode(true), first = node.firstElementChild;
+      Object.assign(box.style, { position: 'absolute', margin: 0, minHeight: 0, boxSizing: 'border-box', left: `${r.left - area.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
+      into.append(box);
+      boxes.push({ box, top: r.top, height: r.height, first: first && first.getBoundingClientRect().top });
+    }
+  };
+  copy(tab, page);
+  page.boxes = boxes;
+  return page;
+}
+/** Al sacarlas de su sitio, algunas cajas ganan el margen de su primer hijo: se les quita. */
+function settleBoxes(page) {
+  const off = page.boxes.map(({ box, first }) => (first == null ? 0 : box.firstElementChild.getBoundingClientRect().top - first));
+  page.boxes.forEach(({ box, top, height }, i) => {
+    if (Math.abs(off[i]) < 0.5) return;
+    box.style.top = `${top - off[i]}px`;
+    box.style.height = `${height + off[i]}px`;
+  });
+}
+/** Dónde va cada capa cuando se ha pasado una parte p de la página (0, la de antes; 1, la nueva). */
+function turnPose({ dir, width, old, fresh }, p) {
+  return [
+    [old, { transform: `translate3d(${-dir * p * width}px, 0, 0)` }],
+    [fresh, { transform: `translate3d(${dir * (1 - p) * width}px, 0, 0)` }],
+  ];
+}
+function placeTurn(p) {
+  turn.p = p;
+  for (const [node, css] of turnPose(turn, p)) Object.assign(node.style, css);
+}
+/** dir: 1 = lo nuevo llega por la derecha; -1 = por la izquierda. paint() pinta los datos nuevos y devuelve cómo deshacerlo. */
+function openTurn(dir, paint) {
+  closeTurn();
+  delete document.documentElement.dataset.enter;
+  const tab = document.querySelector('main .tab:not([hidden])');
+  const old = pageCopy(tab), undo = paint(), fresh = pageCopy(tab);
+  turn = { dir, tab, old, fresh, undo, width: parseFloat(old.style.width), p: 0, back: true };
+  document.body.append(old, fresh);
+  settleBoxes(old);
+  settleBoxes(fresh);
+  tab.classList.add('turning');
+  placeTurn(0);
+  return turn;
+}
+/** Termina ya: se ve la página de verdad (la nueva o, si se ha vuelto atrás, la de antes). */
+function closeTurn() {
+  if (!turn) return;
+  const { tab, old, fresh, undo, back } = turn;
+  turn = null;
+  if (back) undo();
+  tab.classList.remove('turning');
+  old.remove();
+  fresh.remove();
+}
+/** Sigue sola hasta el final con la velocidad que llevaba el dedo (páginas por segundo), como un muelle que no rebota. */
+function finishTurn(go, speed = 0) {
+  const t = turn, to = go ? 1 : 0, w = 13, x = t.p - to;
+  t.back = !go;
+  const v = Math.max(-w * Math.abs(x), Math.min(w * Math.abs(x), speed)); // más rápido se pasaría de largo
+  const at = (s) => to + (x + (v + w * x) * s) * Math.exp(-w * s);
+  let end = 0.12;
+  while (end < 0.9 && Math.abs(at(end) - to) * t.width > 1) end += 0.02;
+  const steps = Math.ceil(end * 60), tracks = new Map();
+  for (let i = 0; i <= steps; i++) {
+    for (const [node, css] of turnPose(t, i === steps ? to : at((end * i) / steps))) {
+      if (!tracks.has(node)) tracks.set(node, []);
+      tracks.get(node).push(css);
+    }
+  }
+  let last;
+  for (const [node, frames] of tracks) last = node.animate(frames, { duration: end * 1000, fill: 'forwards' });
+  last.onfinish = () => { if (turn === t) closeTurn(); };
+}
+/** Cambio con un toque (los meses y las flechas de arriba). */
+function turnPage(dir, paint) {
+  if (!motionOk()) { closeTurn(); paint(); return; }
+  openTurn(dir, paint);
+  finishTurn(true);
+}
+
+/**
+ * Deslizar a los lados cambia de mes o de año: a la derecha, el anterior; a la izquierda, el siguiente.
+ * target(dir) devuelve cómo pintarlo (ver openTurn) o null si ahí no hay nada que cambiar.
+ */
+function swipePages(target) {
+  let f = null; // el dedo: { id, node, x0, y0, x, dir, far, marks, turn }
+
+  /** Lo que ya se mueve de lado con el dedo se queda como está: el gráfico de días, las tablas anchas… */
+  const busy = (node) => {
+    if (node.closest('input, select, textarea, [role="slider"], .swipe-del')) return true;
+    for (let n = node; n && n !== document.body; n = n.parentElement) {
+      if (n.scrollWidth > n.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(n).overflowX)) return true;
+    }
+    return false;
+  };
+  const EVENTS = { touchmove: move, touchend: end, touchcancel: end };
+  const drop = () => {
+    for (const k in EVENTS) f.node.removeEventListener(k, EVENTS[k]);
+    f = null;
+  };
+  const start = (dir) => {
+    const paint = target(dir);
+    if (!paint) return drop(); // se ha bloqueado mientras tanto
+    f.dir = dir;
+    f.x = null; // el dedo ha seguido mientras se pintaba: se cuenta desde donde esté ahora, sin saltos
+    f.far = 0;
+    f.turn = motionOk() ? openTurn(dir, paint) : null;
+  };
+  function move(e) {
+    const t = [...e.changedTouches].find((c) => c.identifier === f.id);
+    if (!t) return;
+    const recent = f.marks.filter((m) => e.timeStamp - m.at < 90);
+    f.marks = [...(recent.length ? recent : f.marks.slice(-1)), { at: e.timeStamp, x: t.clientX }];
+    if (!f.dir) {
+      const mx = t.clientX - f.x0, my = t.clientY - f.y0;
+      if (Math.abs(my) > 8 && Math.abs(my) >= Math.abs(mx)) { // está bajando por la lista
+        closeTurn();
+        return drop();
+      }
+      if (Math.abs(mx) < 10 || Math.abs(mx) < Math.abs(my) * 1.3) return;
+      if (document.querySelector('.tx.swiping')) return drop(); // se ha abierto «Borrar»
+      e.preventDefault();
+      return start(mx > 0 ? -1 : 1);
+    }
+    e.preventDefault(); // que no baje la lista a la vez
+    f.x ??= t.clientX;
+    const far = (f.x - t.clientX) * f.dir; // px hacia la página nueva
+    if (far < -12) return start(-f.dir);  // ha dado la vuelta: la del otro lado
+    f.far = Math.max(0, far);
+    if (f.turn && f.turn === turn) placeTurn(Math.min(1, f.far / turn.width));
+  }
+  function end(e) {
+    if (![...e.changedTouches].some((c) => c.identifier === f.id)) return;
+    const { dir, marks, far, x0, turn: mine } = f, width = mine ? mine.width : innerWidth;
+    drop();
+    if (!dir) return;
+    const a = marks[0], b = marks[marks.length - 1];
+    const speed = b.at > a.at && e.timeStamp - b.at < 70 ? ((a.x - b.x) * dir) / (b.at - a.at) : 0; // px/ms
+    const go = e.type === 'touchend' && speed > -0.25 && (far > width * 0.28 || (speed > 0.25 && (x0 - b.x) * dir > 24));
+    if (!mine) { if (go) target(dir)?.(); } // con «Reducir movimiento» no hay página que mover
+    else if (mine === turn) finishTurn(go, (speed * 1000) / width);
+  }
+  addEventListener('wheel', closeTurn, { passive: true });
+  for (const zone of document.querySelectorAll('main, #topbar')) {
+    zone.addEventListener('touchstart', (e) => {
+      if (f) { // un segundo dedo: se deja como estaba
+        const mine = f.turn;
+        drop();
+        if (mine && mine === turn) finishTurn(false);
+        if (e.touches.length > 1) return;
+      }
+      const t = e.changedTouches[0];
+      if (e.touches.length > 1 || t.clientX < 20 || t.clientX > innerWidth - 20) return; // los bordes son del gesto de volver del iPhone
+      if (document.querySelector('.tx.swiping') || !target(1) || busy(e.target)) return;
+      f = { id: t.identifier, node: e.target, x0: t.clientX, y0: t.clientY, marks: [{ at: e.timeStamp, x: t.clientX }] };
+      // En lo tocado y no en la zona: al pintar el mes nuevo desaparece de la lista, pero sigue recibiendo el gesto
+      for (const k in EVENTS) f.node.addEventListener(k, EVENTS[k], { passive: false });
+    }, { passive: true });
+    zone.addEventListener('touchmove', () => {}, { passive: false }); // sin esto, el iPhone no deja frenar el desplazamiento vertical
+  }
 }
 
 /* Pantallas vacías: el gato de Jorge y el panda de Ana */

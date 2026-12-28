@@ -1636,9 +1636,9 @@ html, body { touch-action: pan-x pan-y; }
 @media (max-width: 374px) { .tabbar { left: 4px; right: 4px; } .tab-btn > span:last-child { font-size: 9px; letter-spacing: -0.3px; } }
 main { overflow-x: clip; } /* lo que entra de lado no ensancha la página */
 
-/* ---------- Deslizar para borrar (motion.js) ---------- */
+/* ---------- Mantener pulsado para borrar (motion.js) ---------- */
 .week-list { position: relative; }
-.week-list .tx { touch-action: pan-y; -webkit-user-select: none; user-select: none; }
+.week-list .tx { touch-action: pan-y; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .week-list .tx.swiping { z-index: 1; }
 .swipe-del {
   position: absolute; right: 0;
@@ -1651,7 +1651,6 @@ main { overflow-x: clip; } /* lo que entra de lado no ensancha la página */
   transition: opacity .2s;
 }
 .swipe-del .line-icon { transition: transform .25s var(--ease-spring); }
-.swipe-del.full .line-icon { transform: scale(1.35); }
 .swipe-del.gone { opacity: 0; }
 
 /* ---------- Anillo de gastos por categoría: anillo a la izquierda, categorías a la derecha ---------- */
@@ -2453,7 +2452,8 @@ body.locked .app-deco { visibility: hidden; } /* detrás de la pantalla de entra
 .week-list .tx-title { font-weight: 600; }
 .week-list .tx-amount { font-weight: 700; }
 .week-list .cat-icon[style*="--c"] { background: linear-gradient(135deg, color-mix(in srgb, var(--c) 30%, transparent), color-mix(in srgb, var(--c) 14%, transparent)); }
-.week-list .swipe-del { border-radius: 12px; }
+.week-list .swipe-del { border-radius: 12px; transition: width .32s var(--ease-spring), opacity .2s; }
+.list-hint { margin: 14px 0 0; color: var(--muted); font-size: 12px; text-align: center; }
 
 .cal-body { --k: var(--expense); padding: 10px 8px 12px; }
 .cal-body.income { --k: var(--income); }
@@ -2508,3 +2508,11 @@ body.locked .app-deco { visibility: hidden; } /* detrás de la pantalla de entra
   .list-main { --end: 48px; }
   #calMonth .inv-fold { margin-top: 0; }
 }
+
+/* ---------- Deslizar a los lados para cambiar de mes o de año (motion.js) ---------- */
+main, #topbar { touch-action: pan-y; }
+/* Copias de la página que se va y de la que llega; la de verdad espera debajo */
+.page-turn { position: fixed; top: 0; bottom: 0; overflow: hidden; pointer-events: none; will-change: transform; }
+.page-turn, .page-turn * { animation: none !important; transition: none !important; }
+.tab.turning { opacity: 0; }
+main { min-height: calc(100vh - var(--bar-h, 0px)); min-height: calc(100dvh - var(--bar-h, 0px)); } /* también en el hueco de debajo, si hay poco */

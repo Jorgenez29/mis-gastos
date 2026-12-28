@@ -6,7 +6,7 @@
  * Importes en céntimos (enteros) para evitar errores de redondeo.
  * ========================================================= */
 
-const APP_VERSION = '53'; // el mismo número que CACHE en sw.js
+const APP_VERSION = '54'; // el mismo número que CACHE en sw.js
 const STORAGE_KEY = 'gastos-app-v1';
 
 /* Dónde se está usando, para los textos que lo nombran («en este iPhone»). El iPad se presenta como un Mac con pantalla táctil. */
@@ -897,6 +897,7 @@ function unlock(p) {
 /** Cierra la sesión: se vacía todo lo que había en pantalla y se vuelve a elegir perfil. */
 function lock() {
   hideUndo();
+  closeTurn();
   for (const cancel of [...openDialogs]) cancel(); // nada de preguntas a medias sobre otro perfil
   cloudStop();
   if (!$('#backdrop').hidden) closeSheet();
@@ -1617,12 +1618,32 @@ function render() {
   resumeEnter();
 }
 
-/** Cambia de mes o de año: el contenido entra por el lado que toca. */
+/** Pinta otro mes u otro año y devuelve cómo deshacerlo, por si al deslizar se vuelve atrás. */
+function showMonth(ym) {
+  const was = view.month, y = window.scrollY;
+  const pinned = view.tab === 'list' && $('#listPin').classList.contains('pinned');
+  const paint = (m) => {
+    view.month = m;
+    calTarget = null;
+    shownBalance = null; // el balance llega ya con su cifra, sin contar
+    render();
+  };
+  paint(ym);
+  // A media lista: el mes nuevo empieza por arriba (o por la semana de hoy), con el calendario o el filtro a la vista
+  const first = weekGroups().find((g) => 'now' in g.dataset) || weekGroups()[0];
+  if (pinned && first) scrollToWeek(Number(first.dataset.week), 'auto');
+  return () => { paint(was); window.scrollTo(0, y); };
+}
+/** Cambia de mes o de año con un toque: la página nueva entra por el lado que toca. */
 function goMonth(ym) {
-  if (ym === view.month) return;
-  playEnter(ym > view.month ? 1 : -1);
-  view.month = ym;
-  render();
+  closeTurn();
+  if (ym !== view.month) turnPage(ym > view.month ? 1 : -1, () => showMonth(ym));
+}
+/** Qué trae deslizar a los lados: otro mes en Movimientos y Mes, otro año en Anual (dir: -1 atrás, 1 adelante). */
+function swipeTarget(dir) {
+  const year = view.tab === 'year' && view.yearMode === 'year';
+  if (!profile || !(year || view.tab === 'list' || view.tab === 'stats')) return null;
+  return () => showMonth(shiftMonth(view.month, year ? dir * 12 : dir));
 }
 const TAB_ORDER = ['list', 'stats', 'year', 'fixed', 'shared', 'settings'];
 function goTab(tab) {
@@ -2045,7 +2066,7 @@ function renderCalendar(list) {
 }
 
 /* --- El calendario sigue a la lista: marca la semana que se está viendo --- */
-const weekGroups = () => [...document.querySelectorAll('#txList .week-group')];
+const weekGroups = () => [...$('#txList').querySelectorAll('.week-group')];
 /** Dónde empieza la lista a la vista: debajo del calendario y el filtro (si se quedan fijos) o de la barra de arriba. */
 function listTop() {
   const pin = $('#listPin'), css = getComputedStyle(pin);
@@ -2056,7 +2077,7 @@ let calTarget = null, calTimer; // semana a la que se está yendo tras tocarla: 
 
 function markWeek(from) {
   view.calWeek = from;
-  $$('#calMonth .cal-row[data-week]').forEach((r) => {
+  $('#calMonth').querySelectorAll('.cal-row[data-week]').forEach((r) => {
     const on = Number(r.dataset.week) === from;
     r.classList.toggle('on', on);
     r.querySelector('.cal-week').setAttribute('aria-current', String(on));
@@ -2066,7 +2087,8 @@ function markWeek(from) {
 /** Semana a la vista. Hasta que se llega a la lista, la de hoy (en otros meses, la primera de la lista). */
 function followList() {
   const pin = $('#listPin');
-  if (view.tab !== 'list' || pin.hidden) return;
+  if (view.tab !== 'list') return;
+  if (pin.hidden) return pin.classList.remove('pinned');
   const css = getComputedStyle(pin);
   const pinned = css.position === 'sticky' && pin.getBoundingClientRect().top <= parseFloat(css.top) + 1;
   pin.classList.toggle('pinned', pinned);
@@ -2095,7 +2117,7 @@ function releaseTarget(ms) {
 }
 /** Señala un momento los movimientos del día tocado. */
 function hintDay(day) {
-  for (const row of $$('#txList .tx')) {
+  for (const row of $('#txList').querySelectorAll('.tx')) {
     row.classList.remove('hint');
     if (Number(row.dataset.day) !== day) continue;
     void row.offsetWidth; // reinicia la animación si se toca dos veces
@@ -2143,6 +2165,7 @@ function renderList() {
         inc.length ? weekTotal('in', 'Ingresos', incSum < 0 ? fmtSigned(incSum) : fmt(incSum)) : null),
       items.length ? el('div', { class: 'day-group week-list' }, items.map(listRow)) : null);
   }).filter(Boolean));
+  box.lastElementChild.append(el('p', { class: 'list-hint' }, 'Mantén pulsado un movimiento para borrarlo'));
   followList();
 }
 
@@ -4498,8 +4521,8 @@ function removeInvOp(op) {
   });
 }
 
-/** Borrar deslizando en Movimientos: sin preguntar, porque se puede deshacer (salvo los compartidos). */
-async function deleteBySwipe(id, leave) {
+/** Borrar desde la lista de Movimientos (manteniendo pulsado): sin preguntar, porque se puede deshacer (salvo los compartidos). */
+async function deleteFromList(id, leave) {
   const owner = profile;
   const find = () => profile === owner && state.transactions.find((x) => x.id === id);
   let t = find();
@@ -5046,7 +5069,8 @@ function bindEvents() {
   restDeco();
   $$('.segmented').forEach(slidingThumb);
   $('.search-open span').replaceChildren(lineIcon('search'));
-  swipeToDelete($('#txList'), '.tx', deleteBySwipe);
+  holdToDelete($('#txList'), '.tx', deleteFromList);
+  swipePages(swipeTarget);
   dragToClose($('#backdrop'), closeSheet);
   dragToClose($('#notifBackdrop'), () => closeNotifs());
   dragToClose($('#searchBackdrop'), () => closeSearch());
