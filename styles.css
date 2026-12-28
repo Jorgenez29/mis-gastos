@@ -1593,20 +1593,21 @@ html, body { touch-action: pan-x pan-y; }
 :root[data-enter="right"] { --dx: 26px; --dy: 0px; }
 :root[data-enter="left"] { --dx: -26px; --dy: 0px; }
 :root[data-enter="up"] { --dx: 0px; --dy: 18px; }
+:root[data-enter="month"] { --enter: none; --lag: 0s; } /* las cajas ya han llegado con la página */
 @keyframes enter { from { opacity: 0; transform: translate(var(--dx), var(--dy)); } }
 @keyframes grow-y { from { transform: scaleY(0); } }
 @keyframes grow-x { from { transform: scaleX(0); } }
 :root[data-enter] .tab > *:not(#yearView):not(#globalView):not(.list-main), :root[data-enter] #listPin > *, :root[data-enter] #yearView > *, :root[data-enter] #globalView > *,
-:root[data-enter] .week-group, :root[data-enter] #txList > .empty { animation: enter .42s var(--ease-out) backwards; }
+:root[data-enter] .week-group, :root[data-enter] #txList > .empty { animation: var(--enter, enter) .42s var(--ease-out) backwards; }
 :root[data-enter] .tab > :nth-child(2), :root[data-enter] #yearView > :nth-child(2), :root[data-enter] #globalView > :nth-child(2) { animation-delay: .03s; }
 :root[data-enter] .tab > :nth-child(3), :root[data-enter] #yearView > :nth-child(3), :root[data-enter] #globalView > :nth-child(3) { animation-delay: .06s; }
 :root[data-enter] .tab > :nth-child(n+4), :root[data-enter] #yearView > :nth-child(n+4), :root[data-enter] #globalView > :nth-child(n+4), :root[data-enter] #listPin > * { animation-delay: .09s; }
 :root[data-enter] .week-group { animation-delay: .12s; }
 :root[data-enter] .week-group:nth-child(n+2) { animation-delay: .15s; }
-:root[data-enter] .chart-svg .bar { transform-box: fill-box; transform-origin: 50% 100%; animation: grow-y .55s var(--ease-out) .1s backwards; }
+:root[data-enter] .chart-svg .bar { transform-box: fill-box; transform-origin: 50% 100%; animation: grow-y .55s var(--ease-out) var(--lag, .1s) backwards; }
 :root[data-enter] .chart-svg .bar.d-neg { transform-origin: 50% 0; }
-:root[data-enter] .cat-row .bar > span, :root[data-enter] .budget .bar > span { transform-origin: 0 50%; animation: grow-x .6s var(--ease-out) .12s backwards; }
-:root[data-enter] .month-btn.active { animation: pop .34s var(--ease-spring); }
+:root[data-enter] .cat-row .bar > span, :root[data-enter] .budget .bar > span { transform-origin: 0 50%; animation: grow-x .6s var(--ease-out) var(--lag, .12s) backwards; }
+:root[data-enter]:not([data-enter="month"]) .month-btn.active { animation: pop .34s var(--ease-spring); }
 @keyframes pop { from { transform: scale(.84); } }
 
 /* Lo recién guardado destella dos veces (el retraso lo pone motion.js) */
@@ -1624,7 +1625,7 @@ html, body { touch-action: pan-x pan-y; }
 .inv-fold-body.opening { animation: enter-soft .3s var(--ease-out); }
 #numpadPick > div { animation: enter-soft .22s ease-out; }
 @keyframes enter-soft { from { opacity: 0; transform: translateY(8px); } }
-:root[data-enter] .bell-btn .badge { animation: badge-in .35s var(--ease-spring); }
+:root[data-enter]:not([data-enter="month"]) .bell-btn .badge { animation: badge-in .35s var(--ease-spring); }
 @keyframes badge-in { from { transform: scale(0); } }
 .pin-dots i { transition: background .12s, transform .25s var(--ease-spring); }
 .pin-dots i.on { transform: scale(1.18); }
@@ -1677,7 +1678,7 @@ main { overflow-x: clip; } /* lo que entra de lado no ensancha la página */
 button.cat-row { width: 100%; text-align: left; color: inherit; }
 button.cat-row:active { opacity: .6; }
 .cat-row.on .line { color: var(--accent); font-weight: 700; }
-:root[data-enter] .slice path { animation: tick-in .25s ease-out calc(80ms + var(--k) * 6ms) backwards; }
+:root[data-enter] .slice path { animation: tick-in .25s ease-out calc(var(--lag, 80ms) + var(--k) * 6ms) backwards; }
 @keyframes tick-in { from { opacity: 0; } }
 
 /* ---------- Ajustes: icono de color en cada opción ---------- */
@@ -2515,4 +2516,8 @@ main, #topbar { touch-action: pan-y; }
 .page-turn { position: fixed; top: 0; bottom: 0; overflow: hidden; pointer-events: none; will-change: transform; }
 .page-turn, .page-turn * { animation: none !important; transition: none !important; }
 .tab.turning { opacity: 0; }
+/* Lo que crece al llegar viene a cero, como empieza su animación */
+.page-turn.fresh .chart-svg .bar { transform: scaleY(0); }
+.page-turn.fresh :is(.cat-row, .budget) .bar > span { transform: scaleX(0); }
+.page-turn.fresh .slice path { opacity: 0; }
 main { min-height: calc(100vh - var(--bar-h, 0px)); min-height: calc(100dvh - var(--bar-h, 0px)); } /* también en el hueco de debajo, si hay poco */

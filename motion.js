@@ -13,14 +13,14 @@ const roomy = matchMedia('(min-width: 744px) and (min-height: 500px)');
 const motionOk = () => !motionOff.matches && document.visibilityState === 'visible';
 
 let enterTimer = null, enterAt = 0;
-/** Anima la entrada de la pantalla actual. dir: 1 desde la derecha, -1 desde la izquierda, 0 desde abajo. */
+/** Anima la entrada de la pantalla actual. dir: 1 desde la derecha, -1 desde la izquierda, 0 desde abajo; 'month', solo crecen las barras y los gráficos. */
 function playEnter(dir = 0) {
   const root = document.documentElement;
   closeTurn();
   delete root.dataset.enter;
   if (!motionOk()) return;
   void root.offsetWidth; // reinicia la animación si se toca muy seguido
-  root.dataset.enter = dir > 0 ? 'right' : dir < 0 ? 'left' : 'up';
+  root.dataset.enter = dir === 'month' ? dir : dir > 0 ? 'right' : dir < 0 ? 'left' : 'up';
   enterAt = performance.now();
   clearTimeout(enterTimer);
   enterTimer = setTimeout(() => { delete root.dataset.enter; }, 750);
@@ -378,7 +378,7 @@ function holdToDelete(list, rowSel, remove) {
  * la página de antes y la nueva; debajo, la de verdad ya está en su sitio, y se descubre al terminar. Así el dedo
  * solo arrastra dos capas ya pintadas y no hay saltos aunque la lista cambie de altura o de posición. */
 const PAGE_WRAPS = '.list-side, .list-main, #txList, .cols, .col, #yearView, #globalView'; // lo de dentro se copia caja a caja
-let turn = null; // { dir, tab, width, old, fresh, p, undo, back }; back: al terminar se queda en la de antes
+let turn = null; // { dir, tab, width, old, fresh, p, undo, land, back }; back: al terminar se queda en la de antes
 
 /** Copia de lo que se ve de la pestaña, cada caja en su sitio exacto. */
 function pageCopy(tab) {
@@ -432,13 +432,18 @@ function placeTurn(p) {
   turn.p = p;
   for (const [node, css] of turnPose(turn, p)) Object.assign(node.style, css);
 }
-/** dir: 1 = lo nuevo llega por la derecha; -1 = por la izquierda. paint() pinta los datos nuevos y devuelve cómo deshacerlo. */
+/**
+ * dir: 1 = lo nuevo llega por la derecha; -1 = por la izquierda. paint() pinta los datos nuevos y devuelve
+ * { undo, ready, land }: deshacerlo, preparar la copia que llega y lo que empieza al terminar de llegar (el balance cuenta…).
+ */
 function openTurn(dir, paint) {
   closeTurn();
   delete document.documentElement.dataset.enter;
   const tab = document.querySelector('main .tab:not([hidden])');
-  const old = pageCopy(tab), undo = paint(), fresh = pageCopy(tab);
-  turn = { dir, tab, old, fresh, undo, width: parseFloat(old.style.width), p: 0, back: true };
+  const old = pageCopy(tab), { undo, ready, land } = paint(), fresh = pageCopy(tab);
+  fresh.classList.add('fresh'); // las barras llegan sin crecer
+  ready(fresh);
+  turn = { dir, tab, old, fresh, undo, land, width: parseFloat(old.style.width), p: 0, back: true };
   document.body.append(old, fresh);
   settleBoxes(old);
   settleBoxes(fresh);
@@ -446,15 +451,16 @@ function openTurn(dir, paint) {
   placeTurn(0);
   return turn;
 }
-/** Termina ya: se ve la página de verdad (la nueva o, si se ha vuelto atrás, la de antes). */
-function closeTurn() {
+/** Termina ya: se ve la página de verdad (la nueva o, si se ha vuelto atrás, la de antes). landed: se queda en ella, no viene otra detrás. */
+function closeTurn(landed = false) {
   if (!turn) return;
-  const { tab, old, fresh, undo, back } = turn;
+  const { tab, old, fresh, undo, land, back } = turn;
   turn = null;
   if (back) undo();
   tab.classList.remove('turning');
   old.remove();
   fresh.remove();
+  if (landed && !back) land();
 }
 /** Sigue sola hasta el final con la velocidad que llevaba el dedo (páginas por segundo), como un muelle que no rebota. */
 function finishTurn(go, speed = 0) {
@@ -473,7 +479,7 @@ function finishTurn(go, speed = 0) {
   }
   let last;
   for (const [node, frames] of tracks) last = node.animate(frames, { duration: end * 1000, fill: 'forwards' });
-  last.onfinish = () => { if (turn === t) closeTurn(); };
+  last.onfinish = () => { if (turn === t) closeTurn(true); };
 }
 /** Cambio con un toque (los meses y las flechas de arriba). */
 function turnPage(dir, paint) {
@@ -518,7 +524,7 @@ function swipePages(target) {
     if (!f.dir) {
       const mx = t.clientX - f.x0, my = t.clientY - f.y0;
       if (Math.abs(my) > 8 && Math.abs(my) >= Math.abs(mx)) { // está bajando por la lista
-        closeTurn();
+        closeTurn(true);
         return drop();
       }
       if (Math.abs(mx) < 10 || Math.abs(mx) < Math.abs(my) * 1.3) return;
@@ -544,7 +550,7 @@ function swipePages(target) {
     if (!mine) { if (go) target(dir)?.(); } // con «Reducir movimiento» no hay página que mover
     else if (mine === turn) finishTurn(go, (speed * 1000) / width);
   }
-  addEventListener('wheel', closeTurn, { passive: true });
+  addEventListener('wheel', () => closeTurn(true), { passive: true });
   for (const zone of document.querySelectorAll('main, #topbar')) {
     zone.addEventListener('touchstart', (e) => {
       if (f) { // un segundo dedo: se deja como estaba
