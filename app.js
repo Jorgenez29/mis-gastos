@@ -2602,7 +2602,7 @@ function renderOneYear() {
 
 /** "Lo que tienes ahora": cada inversión abierta, a precio de compra. */
 function portfolioList(pf) {
-  if (!pf.length) return null;
+  if (!pf.length) return ''; // con null, replaceChildren escribiría «null»
   return el('div', { class: 'portfolio' },
     el('div', { class: 'portfolio-title' }, 'Lo que tienes ahora'),
     pf.map((g) =>
