@@ -2555,7 +2555,7 @@ function renderOneYear() {
     })
   );
 
-  // 3) Gastos e ingresos por categoría en el año (barras horizontales)
+  // 3) Ingresos y gastos por categoría en el año (barras horizontales)
   // Total del año y, debajo, lo que sale al mes en ese año (sin comparar con otros años)
   const noAvg = { n: 0, cat: { expense: new Map(), income: new Map() } };
   const catOpts = { period: `en ${year}`, perMonth: elapsed, compare: false };
