@@ -6,7 +6,7 @@
  * Importes en céntimos (enteros) para evitar errores de redondeo.
  * ========================================================= */
 
-const APP_VERSION = '50'; // el mismo número que CACHE en sw.js
+const APP_VERSION = '51'; // el mismo número que CACHE en sw.js
 const STORAGE_KEY = 'gastos-app-v1';
 
 /* Dónde se está usando, para los textos que lo nombran («en este iPhone»). El iPad se presenta como un Mac con pantalla táctil. */
@@ -51,7 +51,6 @@ const CATEGORIES = {
   income: [
     { id: 'nomina', name: 'Nómina', icon: '💼', color: '#34c759' },
     { id: 'flexible', name: 'Retribución flexible', icon: '🎫', color: '#ff9f0a' },
-    { id: 'extra', name: 'Extra', icon: '💰', color: '#30b0c7' },
     { id: 'inversiones', name: 'Inversiones', icon: '📊', color: '#5856d6' },
     { id: 'dividendos', name: 'Dividendos', icon: '🪙', color: '#a2845e' },
     { id: 'regalos-ing', name: 'Regalos', icon: '🎁', color: '#f43f5e' }, // los recibidos; los que se hacen son 'regalos'
@@ -61,7 +60,7 @@ const CATEGORIES = {
 /** Categorías retiradas: sus movimientos se siguen viendo, pero no se eligen para nuevos. */
 const LEGACY_CATS = {
   expense: [{ id: 'facturas', name: 'Facturas', icon: '📄', color: '#ffcc00' }],
-  income: [],
+  income: [{ id: 'extra', name: 'Extra', icon: '💰', color: '#30b0c7' }],
 };
 /** Categorías que se pueden elegir (y la retirada que tenga el movimiento que se edita). */
 const pickableCats = (type, current) =>
@@ -656,9 +655,26 @@ function createOccurrence(r, date) {
   }
 }
 
+/**
+ * La categoría Extra se retiró: en el perfil de Jorge, sus ingresos (y fijos) pasan a Nómina con «Extra» delante
+ * de la nota que tuvieran. No guarda; devuelve cuántos ha cambiado. Repetirla no cambia nada más.
+ */
+function retireExtra() {
+  if (!profile || profile.id !== 'jorge') return 0;
+  const old = [
+    ...state.transactions.filter((t) => t.type === 'income' && t.category === 'extra'),
+    ...state.recurring.filter((r) => r.kind === 'income' && r.category === 'extra'),
+  ];
+  for (const o of old) {
+    o.category = 'nomina';
+    if (!/^extra\b/i.test(o.note)) o.note = (o.note ? `Extra · ${o.note}` : 'Extra').slice(0, 120);
+  }
+  return old.length;
+}
+
 /** Apunta todo lo que toque hasta hoy (también los meses en que no se abrió la app). */
 function applyRecurring() {
-  let n = 0;
+  let n = retireExtra();
   for (const r of state.recurring) {
     if (!r.active) continue;
     for (const d of dueDates(r)) {
@@ -4489,6 +4505,7 @@ async function importJson(file) {
       `Se reemplazarán los datos actuales del perfil ${profile.name}.`;
     if (!await appConfirm(msg, { title: '¿Restaurar la copia?', ok: 'Restaurar', danger: true })) return;
     state = imported;
+    retireExtra(); // la copia puede ser de cuando existía Extra
     // Los gastos compartidos de la copia que ya no estén se recuperan (sin duplicar)
     if (Array.isArray(raw.shared)) {
       const have = new Set(shared.items.map((i) => i.id));
