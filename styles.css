@@ -1593,8 +1593,7 @@ html, body { touch-action: pan-x pan-y; }
 :root[data-enter="right"] { --dx: 26px; --dy: 0px; }
 :root[data-enter="left"] { --dx: -26px; --dy: 0px; }
 :root[data-enter="up"] { --dx: 0px; --dy: 18px; }
-:root[data-enter="month"] { --dx: 0px; --dy: 0px; --enter-o: 1; }
-@keyframes enter { from { opacity: var(--enter-o, 0); transform: translate(var(--dx), var(--dy)); } }
+@keyframes enter { from { opacity: 0; transform: translate(var(--dx), var(--dy)); } }
 @keyframes grow-y { from { transform: scaleY(0); } }
 @keyframes grow-x { from { transform: scaleX(0); } }
 :root[data-enter] .tab > *:not(#yearView):not(#globalView):not(.list-main), :root[data-enter] #listPin > *, :root[data-enter] #yearView > *, :root[data-enter] #globalView > *,
@@ -2493,7 +2492,7 @@ body.locked .app-deco { visibility: hidden; } /* detrás de la pantalla de entra
   }
   #listPin.open.pinned::before { top: calc(-6px - var(--safe-top)); }
   /* Sitio para que también la última semana llegue arriba */
-  .list-main.roomy .week-group.last:not(.slide-out) { min-height: calc(100vh - var(--pin-top) - var(--pin-h, 0px) - var(--safe-bottom) - var(--end)); }
+  .list-main.roomy .week-group:last-child { min-height: calc(100vh - var(--pin-top) - var(--pin-h, 0px) - var(--safe-bottom) - var(--end)); }
 }
 @media (min-width: 744px) and (min-height: 500px) {
   .cal-row { grid-template-columns: repeat(7, minmax(0, 1fr)) 84px; gap: 6px; }
@@ -2512,19 +2511,8 @@ body.locked .app-deco { visibility: hidden; } /* detrás de la pantalla de entra
 
 /* ---------- Deslizar a los lados para cambiar de mes o de año (motion.js) ---------- */
 main, #topbar { touch-action: pan-y; }
-/* Copia de una caja que se va al cambiar de mes o de año */
-.slide-out { position: absolute !important; left: 0; top: 0; margin: 0 !important; box-sizing: border-box; pointer-events: none; }
-.slide-out, .slide-out * { animation: none !important; }
-main:has(.slide-out) { position: relative; overflow-y: clip; } /* que no se salgan ni alarguen la página */
+/* Copias de la página que se va y de la que llega; la de verdad espera debajo */
+.page-turn { position: fixed; top: 0; bottom: 0; overflow: hidden; pointer-events: none; will-change: transform; }
+.page-turn, .page-turn * { animation: none !important; transition: none !important; }
+.tab.turning { opacity: 0; }
 main { min-height: calc(100vh - var(--bar-h, 0px)); min-height: calc(100dvh - var(--bar-h, 0px)); } /* también en el hueco de debajo, si hay poco */
-.swipe-tag {
-  position: fixed; z-index: 30; top: 50%; left: 14px; pointer-events: none;
-  padding: 12px 18px; border-radius: 22px; background: var(--card); color: var(--text);
-  box-shadow: 0 8px 26px rgba(16, 24, 40, .22), 0 0 0 1px var(--separator);
-  font-size: 16px; font-weight: 700; white-space: nowrap;
-  opacity: 0; transform: translate(-40px, -50%); transition: opacity .2s, transform .2s var(--ease-out), background .15s, color .15s;
-}
-.swipe-tag.next { left: auto; right: 14px; transform: translate(40px, -50%); }
-.swipe-tag.show { opacity: calc(.35 + .65 * var(--far, 0)); transform: translate(calc(-40px * (1 - var(--far, 0))), -50%); transition: background .15s, color .15s; }
-.swipe-tag.next.show { transform: translate(calc(40px * (1 - var(--far, 0))), -50%); }
-.swipe-tag.ready { background: var(--accent); color: var(--on-accent); }
