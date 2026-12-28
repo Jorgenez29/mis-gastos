@@ -6,7 +6,7 @@
  * Importes en céntimos (enteros) para evitar errores de redondeo.
  * ========================================================= */
 
-const APP_VERSION = '52'; // el mismo número que CACHE en sw.js
+const APP_VERSION = '53'; // el mismo número que CACHE en sw.js
 const STORAGE_KEY = 'gastos-app-v1';
 
 /* Dónde se está usando, para los textos que lo nombran («en este iPhone»). El iPad se presenta como un Mac con pantalla táctil. */
@@ -484,6 +484,9 @@ let state = defaultState(); // se cargan los datos del perfil al entrar con su c
 const view = {
   tab: 'list',
   month: todayStr().slice(0, 7),
+  listType: 'all', // Movimientos: all | expense | income
+  calOpen: false, // calendario desplegado
+  calWeek: null, // semana marcada en el calendario (su primer día)
   yearMode: 'year', // pestaña Anual: year (un año) | global (todos)
   // hoja de edición
   editingId: null, // movimiento (gasto/ingreso) que se edita
@@ -868,6 +871,8 @@ function unlock(p) {
   view.month = todayStr().slice(0, 7);
   view.tab = 'list';
   view.cmpOpen = false; // la comparación con otros años empieza siempre plegada
+  view.listType = 'all';
+  view.calOpen = calWasOpen();
   syncShared(); // respuestas del otro perfil a mis gastos compartidos
   applyRecurring(); // fijos pendientes de este perfil
   $('#lockScreen').classList.remove('arrive');
@@ -1942,33 +1947,203 @@ function renderStatsInvest(ym) {
         el('span', { class: 'tx-amount' + (g.sold ? (g.pnl < 0 ? ' neg' : ' pos') : '') }, g.sold ? fmtSigned(g.pnl) : fmt(g.bought))))));
 }
 
+/* ---------- Movimientos: calendario, filtro y lista por semanas ---------- */
+
+/** Semanas del mes, de lunes a domingo y recortadas al mes: [{ from, to }] (días, 1-31). */
+function monthWeeks(ym) {
+  const last = daysInMonth(ym);
+  const weeks = [];
+  let from = 1;
+  let to = 7 - ((strToDate(ym + '-01').getDay() + 6) % 7); // primer domingo
+  while (from <= last) {
+    weeks.push({ from, to: Math.min(to, last) });
+    from = to + 1;
+    to += 7;
+  }
+  return weeks;
+}
+const dayOf = (t) => Number(t.date.slice(8, 10));
+const sumAmounts = (list) => list.reduce((a, t) => a + t.amount, 0);
+
+/** "Esta semana" o "21 al 27 dic" */
+function weekLabel(ym, { from, to }) {
+  const today = todayStr();
+  if (today.slice(0, 7) === ym && from <= Number(today.slice(8)) && Number(today.slice(8)) <= to) return 'Esta semana';
+  return `${from === to ? from : `${from} al ${to}`} ${MONTHS_SHORT[Number(ym.slice(5)) - 1].toLowerCase()}`;
+}
+const CAL_KEY = 'gastos-cal-open'; // el calendario se queda como se dejó, en este dispositivo
+const calWasOpen = () => { try { return localStorage.getItem(`${CAL_KEY}-${profile.id}`) === '1'; } catch { return false; } };
+function toggleCalendar() {
+  const pinned = $('#listPin').classList.contains('pinned'), week = view.calWeek;
+  view.calOpen = !view.calOpen;
+  try { localStorage.setItem(`${CAL_KEY}-${profile.id}`, view.calOpen ? '1' : '0'); } catch { /* sin espacio */ }
+  renderList();
+  $('.cal-body')?.classList.add('opening');
+  if (pinned) scrollToWeek(week, 'auto'); // al plegarlo a media lista, se sigue en la misma semana
+}
+
+/** Calendario plegable. Con el filtro en Ingresos enseña los ingresos; si no, los gastos. */
+function renderCalendar(list) {
+  const box = $('#calMonth');
+  const ym = view.month, open = view.calOpen;
+  const income = view.listType === 'income';
+  const shown = list.filter((t) => t.type === (income ? 'income' : 'expense'));
+  const byDay = new Map();
+  for (const t of shown) byDay.set(dayOf(t), (byDay.get(dayOf(t)) || 0) + t.amount);
+  const what = income ? 'ingresos' : 'gastos';
+  const [topDay, top] = [...byDay].sort((a, b) => b[1] - a[1])[0] || [];
+
+  const focused = box.contains(document.activeElement) ? document.activeElement.dataset.key : null;
+  box.replaceChildren(el('div', { class: 'inv-fold' + (open ? ' open' : '') },
+    el('button', { type: 'button', class: 'inv-fold-head', 'data-key': 'head', 'aria-expanded': String(open), onclick: toggleCalendar },
+      el('span', { class: 'inv-fold-icon', 'aria-hidden': 'true' }, '🗓️'),
+      el('span', { class: 'inv-fold-main' },
+        el('strong', {}, `${capitalize(what)} de ${monthName(ym).toLowerCase()} por día`),
+        el('small', {}, open
+          ? [income ? null : el('i', { class: 'cal-dot' }), income ? 'Toca un día para ir a su semana' : ' Ingresos · Toca un día para ir a su semana']
+          : top > 0 ? `Día con más ${what}: el ${topDay}, ${fmt(top)}` : `Sin ${what} este mes`)),
+      el('span', { class: 'inv-fold-chev', 'aria-hidden': 'true' }, '›')),
+    open ? calendarBody() : null));
+  if (focused) box.querySelector(`[data-key="${focused}"]`)?.focus({ preventScroll: true });
+
+  function calendarBody() {
+    const today = todayStr();
+    const incomeDays = new Set(income ? [] : list.filter((t) => t.type === 'income').map(dayOf));
+    // El color va por orden (del día más bajo al más alto): un alquiler no deja a los demás sin color
+    const ranked = [...byDay.values()].sort((a, b) => a - b);
+    const level = (v) => (v > 0 ? Math.ceil((4 * (ranked.lastIndexOf(v) + 1)) / ranked.length) : 0);
+    const dayCell = (day, week) => {
+      const v = byDay.get(day) || 0, ds = `${ym}-${pad(day)}`;
+      return el('button', {
+        type: 'button', 'data-key': 'd' + day, 'aria-current': ds === today ? 'date' : null,
+        class: `cal-cell l${level(v)}` + (ds === today ? ' today' : '') + (ds > today ? ' future' : ''),
+        'aria-label': `${dayLabel(ds)}, ${v ? `${fmt(v)} de ${what}` : `sin ${what}`}${incomeDays.has(day) ? ', con ingresos' : ''}`,
+        onclick: () => { scrollToWeek(week); hintDay(day); },
+      },
+        el('span', { class: 'cal-num' }, String(day)),
+        el('span', { class: 'cal-amount' }, v ? fmtCompact(v) : ''),
+        incomeDays.has(day) ? el('i', { class: 'cal-dot' }) : null);
+    };
+    return el('div', { class: 'inv-fold-body cal-body' + (income ? ' income' : '') },
+      el('div', { class: 'cal-row cal-head', 'aria-hidden': 'true' },
+        [...'LMXJVSD'].map((d) => el('span', {}, d)), el('span', {}, 'Semana')),
+      monthWeeks(ym).map((w) => {
+        const total = shown.reduce((a, t) => a + (dayOf(t) >= w.from && dayOf(t) <= w.to ? t.amount : 0), 0);
+        const before = w.from === 1 ? 7 - w.to : 0;
+        return el('div', { class: 'cal-row', 'data-week': String(w.from) },
+          Array.from({ length: 7 }, (_, i) => {
+            const day = w.from + i - before;
+            return i < before || day > w.to ? el('span', {}) : dayCell(day, w.from);
+          }),
+          el('button', {
+            type: 'button', class: 'cal-week', 'data-key': 'w' + w.from,
+            'aria-label': `${weekLabel(ym, w)}: ${fmt(total)} de ${what}`,
+            onclick: () => scrollToWeek(w.from),
+          }, Math.abs(total) >= 1000000 ? fmtCompact(total) : fmtRound(total)));
+      }));
+  }
+}
+
+/* --- El calendario sigue a la lista: marca la semana que se está viendo --- */
+const weekGroups = () => [...document.querySelectorAll('#txList .week-group')];
+/** Dónde empieza la lista a la vista: debajo del calendario y el filtro (si se quedan fijos) o de la barra de arriba. */
+function listTop() {
+  const pin = $('#listPin'), css = getComputedStyle(pin);
+  if (css.position === 'sticky') return parseFloat(css.top) + pin.offsetHeight;
+  return $('#topbar').getBoundingClientRect().bottom;
+}
+let calTarget = null, calTimer; // semana a la que se está yendo tras tocarla: no se marcan las de en medio
+
+function markWeek(from) {
+  view.calWeek = from;
+  $$('#calMonth .cal-row[data-week]').forEach((r) => {
+    const on = Number(r.dataset.week) === from;
+    r.classList.toggle('on', on);
+    r.querySelector('.cal-week').setAttribute('aria-current', String(on));
+  });
+}
+
+/** Semana a la vista. Hasta que se llega a la lista, la de hoy (en otros meses, la primera de la lista). */
+function followList() {
+  const pin = $('#listPin');
+  if (view.tab !== 'list' || pin.hidden) return;
+  const css = getComputedStyle(pin);
+  const pinned = css.position === 'sticky' && pin.getBoundingClientRect().top <= parseFloat(css.top) + 1;
+  pin.classList.toggle('pinned', pinned);
+  if (calTarget != null) return markWeek(calTarget);
+  const groups = weekGroups();
+  if (!groups.length) return;
+  const line = listTop() + 12;
+  const at = groups.filter((g) => g.getBoundingClientRect().top <= line).pop();
+  const now = groups.find((g) => 'now' in g.dataset);
+  markWeek(Number((at || (!pinned && now) || groups[0]).dataset.week));
+}
+
+function scrollToWeek(from, behavior = motionOk() ? 'smooth' : 'auto') {
+  const groups = weekGroups();
+  // Una semana que aún no ha llegado no está en la lista: se va a la más cercana
+  const g = groups.find((x) => Number(x.dataset.week) <= from) || groups[groups.length - 1];
+  if (!g) return;
+  calTarget = Number(g.dataset.week);
+  releaseTarget(behavior === 'smooth' ? 600 : 60);
+  window.scrollTo({ top: Math.ceil(window.scrollY + g.getBoundingClientRect().top - listTop()), behavior });
+  followList();
+}
+function releaseTarget(ms) {
+  clearTimeout(calTimer);
+  calTimer = setTimeout(() => { calTarget = null; followList(); }, ms);
+}
+/** Señala un momento los movimientos del día tocado. */
+function hintDay(day) {
+  for (const row of $$('#txList .tx')) {
+    row.classList.remove('hint');
+    if (Number(row.dataset.day) !== day) continue;
+    void row.offsetWidth; // reinicia la animación si se toca dos veces
+    row.classList.add('hint');
+  }
+}
+
+/** Total de la semana, con la misma flecha y color que en el balance del mes. */
+const weekTotal = (kind, name, text) => el('span', { class: `week-total ${kind}`, role: 'img', 'aria-label': `${name}: ${text}` },
+  el('i', { 'aria-hidden': 'true' }, kind === 'out' ? '↓' : '↑'), text);
+
 function renderList() {
-  const list = txOfMonth(view.month).sort(
+  const ym = view.month;
+  const all = txOfMonth(ym).sort(
     (a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt
   );
   const box = $('#txList');
-  if (!list.length) {
+  $('#listPin').hidden = !all.length;
+  $('#listPin').classList.toggle('open', view.calOpen);
+  $('.list-main').classList.toggle('roomy', view.calOpen || view.listType !== 'all');
+  if (!all.length) {
     box.replaceChildren(
-      emptyState(['sleep'], null, `Nada en ${monthName(view.month).toLowerCase()}`, 'Pulsa + para añadir el primer movimiento.')
+      emptyState(['sleep'], null, `Nada en ${monthName(ym).toLowerCase()}`, 'Pulsa + para añadir el primer movimiento.')
     );
     return;
   }
-  // Dos listas separadas: gastos a la izquierda, ingresos a la derecha
-  const column = (type, title, emptyText) => {
-    const items = list.filter((t) => t.type === type);
-    return el('div', { class: 'tx-col ' + type },
-      el('div', { class: 'tx-col-head' },
-        el('span', { class: 'tx-col-title' }, el('i', { 'aria-hidden': 'true' }), title),
-        el('span', { class: 'count' }, String(items.length))),
-      items.length
-        ? el('div', { class: 'tx-col-list' }, items.map(miniTxRow))
-        : el('div', { class: 'tx-col-empty' }, emptyText));
-  };
-  box.replaceChildren(
-    el('div', { class: 'tx-cols' },
-      column('expense', 'Gastos', 'Sin gastos este mes'),
-      column('income', 'Ingresos', 'Sin ingresos este mes'))
-  );
+  renderCalendar(all);
+  setActive('#listSeg', 'type', view.listType);
+  $$('#listSeg button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.type === view.listType)));
+
+  const what = { all: 'movimientos', expense: 'gastos', income: 'ingresos' }[view.listType];
+  const list = all.filter((t) => view.listType === 'all' || t.type === view.listType);
+  const today = todayStr();
+  box.replaceChildren(...monthWeeks(ym).reverse().map((w) => {
+    const items = list.filter((t) => dayOf(t) >= w.from && dayOf(t) <= w.to);
+    const start = `${ym}-${pad(w.from)}`, end = `${ym}-${pad(w.to)}`;
+    if (!items.length && start > today) return null; // semanas que aún no han llegado
+    const out = items.filter((t) => t.type === 'expense'), inc = items.filter((t) => t.type === 'income');
+    const incSum = sumAmounts(inc);
+    return el('section', { class: 'week-group', 'data-week': String(w.from), ...(start <= today && today <= end ? { 'data-now': '' } : {}) },
+      el('div', { class: 'week-head' },
+        el('h2', {}, weekLabel(ym, w)),
+        items.length ? null : el('span', { class: 'none' }, `Sin ${what}`),
+        out.length ? weekTotal('out', 'Gastos', fmt(sumAmounts(out))) : null,
+        inc.length ? weekTotal('in', 'Ingresos', incSum < 0 ? fmtSigned(incSum) : fmt(incSum)) : null),
+      items.length ? el('div', { class: 'day-group week-list' }, items.map(listRow)) : null);
+  }).filter(Boolean));
+  followList();
 }
 
 /** "Hoy", "Ayer" o "8 dic" */
@@ -1978,27 +2153,27 @@ function compactDay(ds) {
   return strToDate(ds).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' }).replace('.', '');
 }
 
-/** Movimiento en formato compacto para las columnas. */
-function miniTxRow(t) {
+/** Fila de un movimiento en la lista por semanas. */
+function listRow(t) {
   const cat = catById(t.category);
   const signed = t.type === 'expense' ? -t.amount : t.amount;
   const linked = t.investmentId && invById(t.investmentId);
+  const day = compactDay(t.date);
+  const when = day === 'Hoy' || day === 'Ayer' ? day
+    : `${strToDate(t.date).toLocaleDateString('es-ES', { weekday: 'short' }).replace('.', '')} ${dayOf(t)}`;
   return el('button', {
-    class: 'mini-tx' + (t.sharedId && isLive(sharedById(t.sharedId)) ? ' shared' : '') + (t.sharedId && waitOf(sharedById(t.sharedId)) ? ' waiting' : '') + flashCls(t.id), style: flashStyle(t.id),
-    type: 'button', 'data-id': t.id,
+    class: 'tx' + (t.sharedId && isLive(sharedById(t.sharedId)) ? ' shared' : '') + (t.sharedId && waitOf(sharedById(t.sharedId)) ? ' waiting' : '') + flashCls(t.id), style: flashStyle(t.id),
+    type: 'button', 'data-id': t.id, 'data-day': String(dayOf(t)),
     onclick: () => (linked ? openInvSheet(linked) : openSheet(t)),
   },
-    el('div', { class: 'mini-top' },
-      linked && linked.logo
-        ? assetIcon(linked, 'mini-icon')
-        : el('span', { class: 'mini-icon', style: `--c:${cat.color}` }, cat.icon),
-      el('span', { class: 'mini-cat' }, cat.name)),
-    el('div', {
-      class: 'mini-amount ' + (t.type === 'income' ? (signed < 0 ? 'neg' : 'pos') : ''),
-    }, fmtSigned(signed)),
-    sharedTag(t),
-    el('div', { class: 'mini-sub' }, (t.recurringId ? '🔁 ' : '') + compactDay(t.date) + (t.note ? ` · ${t.note}` : ''))
-  );
+    linked && linked.logo
+      ? assetIcon(linked)
+      : el('span', { class: 'cat-icon', style: `--c:${cat.color}` }, cat.icon),
+    el('span', { class: 'tx-main' },
+      el('div', { class: 'tx-title' }, cat.name),
+      el('div', { class: 'tx-note' }, (t.recurringId ? '🔁 ' : '') + capitalize(when) + (t.note ? ` · ${t.note}` : '')),
+      sharedTag(t)),
+    el('span', { class: 'tx-amount' + (t.type === 'income' ? (signed < 0 ? ' neg' : ' pos') : '') }, fmtSigned(signed)));
 }
 
 /* ---------- Resumen mensual ---------- */
@@ -4158,6 +4333,7 @@ async function saveForm() {
   }
   save();
   view.month = date.slice(0, 7); // muestra el mes de lo que se acaba de guardar
+  if (view.formType !== 'investment' && view.listType !== view.formType) view.listType = 'all'; // que el filtro no lo esconda
   if (view.formType === 'investment') view.invOpen = true; // las inversiones del mes van plegadas
   const paid = view.pay;
   if (paid) payDone(paid);
@@ -4870,7 +5046,7 @@ function bindEvents() {
   restDeco();
   $$('.segmented').forEach(slidingThumb);
   $('.search-open span').replaceChildren(lineIcon('search'));
-  swipeToDelete($('#txList'), '.mini-tx', deleteBySwipe);
+  swipeToDelete($('#txList'), '.tx', deleteBySwipe);
   dragToClose($('#backdrop'), closeSheet);
   dragToClose($('#notifBackdrop'), () => closeNotifs());
   dragToClose($('#searchBackdrop'), () => closeSearch());
@@ -5041,6 +5217,22 @@ function bindEvents() {
     if (open) open[1]();
   });
 
+  let following = false;
+  window.addEventListener('scroll', () => {
+    if (calTarget != null) releaseTarget(150); // sigue en marcha
+    if (following) return;
+    following = true;
+    requestAnimationFrame(() => { following = false; followList(); });
+  }, { passive: true });
+  if (window.ResizeObserver) {
+    const bar = $('#topbar'), root = document.documentElement;
+    new ResizeObserver(() => { if (bar.offsetHeight) root.style.setProperty('--bar-h', bar.offsetHeight + 'px'); }).observe(bar);
+    new ResizeObserver(() => {
+      root.style.setProperty('--pin-h', $('#listPin').offsetHeight + 'px');
+      root.style.setProperty('--seg-y', $('#listSeg').offsetTop + 'px');
+    }).observe($('#listPin'));
+  }
+
   const side = $('.list-side');
   if (window.ResizeObserver) new ResizeObserver(() => side.style.setProperty('--side-h', side.offsetHeight + 'px')).observe(side);
 
@@ -5084,6 +5276,13 @@ function bindEvents() {
   $('#searchClose').addEventListener('click', () => closeSearch());
   $('#searchReset').addEventListener('click', () => { resetSearch(); renderSearch(); });
   $('#searchBackdrop').addEventListener('click', (e) => { if (e.target.id === 'searchBackdrop') closeSearch(); });
+  $$('#listSeg button').forEach((b) =>
+    b.addEventListener('click', () => {
+      const pinned = $('#listPin').classList.contains('pinned'), week = view.calWeek;
+      view.listType = b.dataset.type;
+      renderList();
+      if (pinned) scrollToWeek(week, 'auto'); // a media lista, se sigue en la misma semana
+    }));
   $$('#searchSeg button').forEach((b) =>
     b.addEventListener('click', () => { searchType = b.dataset.type; searchShown = SEARCH_PAGE; renderSearch(); }));
   for (const id of ['#searchText', '#searchMin', '#searchMax']) {
