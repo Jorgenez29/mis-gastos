@@ -13,13 +13,13 @@ const roomy = matchMedia('(min-width: 744px) and (min-height: 500px)');
 const motionOk = () => !motionOff.matches && document.visibilityState === 'visible';
 
 let enterTimer = null, enterAt = 0;
-/** Anima la entrada de la pantalla actual. dir: 1 desde la derecha, -1 desde la izquierda, 0 desde abajo. */
+/** Anima la entrada de la pantalla actual. dir: 1 desde la derecha, -1 desde la izquierda, 0 desde abajo; 'month', solo los gráficos (las cajas las mueve slideTo). */
 function playEnter(dir = 0) {
   const root = document.documentElement;
   delete root.dataset.enter;
   if (!motionOk()) return;
   void root.offsetWidth; // reinicia la animación si se toca muy seguido
-  root.dataset.enter = dir > 0 ? 'right' : dir < 0 ? 'left' : 'up';
+  root.dataset.enter = dir === 'month' ? dir : dir > 0 ? 'right' : dir < 0 ? 'left' : 'up';
   enterAt = performance.now();
   clearTimeout(enterTimer);
   enterTimer = setTimeout(() => { delete root.dataset.enter; }, 750);
@@ -285,25 +285,24 @@ function dragToClose(backdrop, close) {
 }
 
 /**
- * Deslizar una fila a la izquierda: enseña «Borrar». Nunca borra al soltar: hay que tocar el botón, porque
- * deslizar también cambia de mes (swipeMonths) y sería fácil borrar sin querer.
+ * Mantener pulsada una fila enseña «Borrar» (con ratón, también el botón derecho). Solo se borra al tocar el botón.
+ * Deslizar queda libre para cambiar de mes (swipeMonths).
  * remove(id, leave): leave() anima la salida de la fila y avisa cuando ha terminado.
  */
-const SWIPE_OPEN = 76;
-function swipeToDelete(list, rowSel, remove) {
-  let row = null, back = null;   // fila abierta o que se está arrastrando, y el fondo rojo que hay detrás
-  let id = null, x0 = 0, y0 = 0, base = 0, dx = 0, moving = false, swallow = false;
+const DEL_OPEN = 76, HOLD_MS = 420;
+function holdToDelete(list, rowSel, remove) {
+  let row = null, back = null; // fila abierta y el fondo rojo que hay detrás
+  let id = null, x0 = 0, y0 = 0, timer = null, swallow = false;
 
-  const place = (x, animate) => {
-    dx = x;
-    row.style.transition = animate ? 'transform .28s var(--ease-out)' : 'none';
+  const place = (x) => {
+    row.style.transition = 'transform .32s var(--ease-spring)';
     row.style.transform = x ? `translateX(${x}px)` : '';
     back.style.setProperty('--open', -x + 'px');
   };
   const shut = (animate = true) => {
     if (!row) return;
     const r = row, b = back;
-    if (r.isConnected && animate) place(0, true);
+    if (r.isConnected && animate) place(0);
     row = back = null;
     setTimeout(() => { b.remove(); if (r !== row) { r.style.transition = ''; r.style.transform = ''; r.classList.remove('swiping'); } }, animate ? 280 : 0);
   };
@@ -338,46 +337,34 @@ function swipeToDelete(list, rowSel, remove) {
     back.style.height = r.offsetHeight + 'px';
     back.addEventListener('click', erase);
     r.after(back);
+    void r.offsetWidth; // para que se vea abrirse
+    place(-DEL_OPEN);
+    swallow = true; // al levantar el dedo no se abre el movimiento
   };
 
+  const hold = () => { clearTimeout(timer); id = null; };
   document.addEventListener('pointerdown', (e) => {
+    hold();
     swallow = false;
     if (row && !row.isConnected) row = back = null; // la lista se ha vuelto a pintar
-    if (row && !row.contains(e.target) && !back.contains(e.target)) shut();
     const r = e.target.closest(rowSel);
-    if (!r || !list.contains(r) || (e.pointerType === 'mouse' && e.button) || !e.isPrimary) return;
-    id = e.pointerId; x0 = e.clientX; y0 = e.clientY; moving = false;
-    base = r === row ? dx : 0;
-    if (r === row) swallow = true; // tocar una fila abierta solo la cierra
+    if (row && !back.contains(e.target)) { shut(); swallow = !!r; return; } // con una abierta, el primer toque solo la cierra
+    if (!r || !list.contains(r) || e.button || !e.isPrimary) return;
+    id = e.pointerId; x0 = e.clientX; y0 = e.clientY;
+    timer = setTimeout(() => { id = null; if (r.isConnected) open(r); }, HOLD_MS);
   });
   document.addEventListener('pointermove', (e) => {
-    if (e.pointerId !== id) return;
-    if (monthSwiping) { id = null; return; } // este dedo está cambiando de mes
-    const mx = e.clientX - x0, my = e.clientY - y0;
-    if (!moving) {
-      if (Math.abs(my) > 10 && Math.abs(my) > Math.abs(mx)) { id = null; return; }
-      if (Math.abs(mx) < 10 || (mx > 0 && !base)) return;
-      const r = document.elementFromPoint(x0, y0)?.closest(rowSel) || row;
-      if (!r) { id = null; return; }
-      if (r !== row) open(r);
-      moving = swallow = true;
-    }
-    if (!row || !row.isConnected) { id = null; moving = false; return; }
-    const x = Math.min(0, base + mx);
-    place(x < -SWIPE_OPEN ? -SWIPE_OPEN + (x + SWIPE_OPEN) * 0.15 : x, false); // pasado el botón, cede poco
+    if (e.pointerId === id && Math.hypot(e.clientX - x0, e.clientY - y0) > 9) hold(); // está deslizando
   });
-  const end = (e) => {
-    if (e.pointerId !== id) return;
-    id = null;
-    if (!row || !row.isConnected) return;
-    if (!moving) { if (swallow) shut(); return; }
-    moving = false;
-    if (e.type === 'pointerup' && -dx > SWIPE_OPEN / 2) place(-SWIPE_OPEN, true);
-    else shut();
-  };
-  document.addEventListener('pointerup', end);
-  document.addEventListener('pointercancel', end);
-  // Al soltar tras deslizar no se abre el movimiento
+  document.addEventListener('pointerup', hold);
+  document.addEventListener('pointercancel', hold);
+  list.addEventListener('contextmenu', (e) => {
+    const r = e.target.closest(rowSel);
+    if (!r) return;
+    e.preventDefault();
+    hold();
+    if (r !== row) open(r);
+  });
   list.addEventListener('click', (e) => {
     if (!swallow || e.target.closest('.swipe-del')) return;
     swallow = false;
@@ -385,19 +372,103 @@ function swipeToDelete(list, rowSel, remove) {
   }, true);
 }
 
+/* --- Cambio de mes o de año: las cajas con datos salen por un lado y llegan las nuevas por el otro --- */
+const STILL = '.segmented, .search-open, #backupReminder, .slide-out, [hidden]'; // lo que no cambia con el mes se queda quieto
+const WRAPS = '.list-side, .list-main, #listPin, #txList, .cols, .col, #yearView, #globalView';
+/** Cajas de la pestaña que se ven ahora mismo, de arriba abajo. */
+function boxesNow() {
+  const out = [];
+  const walk = (node) => {
+    for (const n of node.children) {
+      if (n.matches(STILL)) continue;
+      if (n.matches(WRAPS)) { walk(n); continue; }
+      const r = n.getBoundingClientRect();
+      if (r.height && r.bottom > 0 && r.top < innerHeight) out.push({ n, top: r.top });
+    }
+  };
+  const tab = document.querySelector('main .tab:not([hidden])');
+  if (tab) walk(tab);
+  return out.sort((a, b) => a.top - b.top).map((x) => x.n);
+}
+/** Las de arriba se mueven antes que las de abajo. Lo que tapa la barra o el calendario fijo no cuenta. */
+function waitFor(n, top) {
+  const from = n.closest('#txList') ? Math.max(top, listTop()) : top;
+  return Math.min(1, Math.max(0, from) / innerHeight) * 260;
+}
+/** Cuánto está desplazada una caja en este instante. */
+const shiftOf = (n) => parseFloat(getComputedStyle(n).translate) || 0;
+let dragged = null, arriving = [];
+const stopArriving = () => { arriving.forEach((a) => a.cancel()); arriving = []; };
+
+/** Las cajas acompañan al dedo; las de abajo, un poco más despacio. */
+function dragBoxes(dx) {
+  if (!motionOk()) return;
+  if (!dragged) {
+    dragged = boxesNow().map((n) => ({ n, at: shiftOf(n) })); // si aún estaban llegando, desde donde van
+    stopArriving();
+  }
+  dragged.forEach(({ n, at }, i) => { n.style.translate = `${at + dx * (1 - Math.min(i, 5) * 0.07)}px`; });
+}
+/** Se ha soltado sin cambiar de mes: vuelven a su sitio. */
+function restBoxes() {
+  for (const { n } of dragged || []) {
+    const from = n.style.translate;
+    n.style.translate = '';
+    if (from) n.animate({ translate: [from, '0px'] }, { duration: 300, easing: 'cubic-bezier(.22, 1, .36, 1)' });
+  }
+  dragged = null;
+}
+/**
+ * dir: 1 = lo nuevo llega por la derecha; -1 = por la izquierda. paint() pinta los datos nuevos.
+ * Lo que se va es una copia: los datos de verdad son los nuevos desde el primer momento.
+ */
+function slideTo(dir, paint) {
+  const old = motionOk() ? boxesNow().map((n) => {
+    const at = shiftOf(n), r = n.getBoundingClientRect(), copy = n.cloneNode(true);
+    copy.classList.add('slide-out');
+    copy.inert = true;
+    copy.setAttribute('aria-hidden', 'true');
+    copy.style.translate = '';
+    copy.style.width = r.width + 'px';
+    copy.style.height = r.height + 'px';
+    return { copy, home: n.parentElement, x: r.left - at, y: r.top, at, wait: waitFor(n, r.top) / 2 }; // salen un poco antes: así no se pisan
+  }) : [];
+  stopArriving();
+  for (const { n } of dragged || []) n.style.translate = '';
+  dragged = null;
+  paint();
+  if (!motionOk()) return;
+  // En pantallas anchas, un trecho corto y con fundido
+  const wide = roomy.matches, far = dir * (wide ? 120 : innerWidth);
+  const timing = (delay) => ({ duration: 540, delay, easing: 'cubic-bezier(.3, .78, .25, 1)', fill: 'backwards' });
+  const fresh = boxesNow().map((n) => ({ n, wait: waitFor(n, n.getBoundingClientRect().top) }));
+  for (const o of old) o.home.append(o.copy);
+  for (const o of old) { // cada copia, justo donde estaba la caja
+    const r = o.copy.getBoundingClientRect();
+    o.dx = o.x - r.left;
+    o.dy = o.y - r.top;
+  }
+  for (const { copy, dx: left, dy: top, at, wait } of old) {
+    copy.style.left = left + 'px';
+    copy.style.top = top + 'px';
+    const a = copy.animate({ translate: [`${at}px`, `${-far}px`], ...(wide ? { opacity: [1, 0, 0] } : {}) }, timing(wait));
+    a.onfinish = a.oncancel = () => copy.remove();
+  }
+  arriving = fresh.map(({ n, wait }) => n.animate({ translate: [`${far}px`, '0px'], ...(wide ? { opacity: [0, 1] } : {}) }, timing(wait)));
+}
+
 /**
  * Deslizar a los lados cambia de mes o de año: a la derecha, el anterior; a la izquierda, el siguiente.
- * Mientras se arrastra, una etiqueta dice a cuál se va. Sobre un movimiento, a la izquierda sigue siendo «Borrar».
+ * Las cajas acompañan al dedo y una etiqueta dice a cuál se va.
  * target(dir) devuelve { label, go } o null si ahí no hay nada que cambiar.
  */
 const MONTH_SWIPE = 70; // px para cambiar al soltar (menos, si el gesto es rápido)
-let monthSwiping = false;
 function swipeMonths(target) {
   const tag = document.createElement('div');
   tag.className = 'swipe-tag';
   tag.setAttribute('aria-hidden', 'true');
   document.body.append(tag);
-  let id = null, x0 = 0, y0 = 0, t0 = 0, dx = 0, onRow = false, swallowUntil = 0;
+  let id = null, x0 = 0, y0 = 0, t0 = 0, dx = 0, moving = false, swallowUntil = 0;
 
   /** Lo que ya se mueve de lado con el dedo se queda como está: el gráfico de días, las tablas anchas… */
   const busy = (node) => {
@@ -407,7 +478,7 @@ function swipeMonths(target) {
     }
     return false;
   };
-  const stop = () => { id = null; monthSwiping = false; tag.classList.remove('show', 'ready'); };
+  const stop = () => { id = null; moving = false; tag.classList.remove('show', 'ready'); };
   const show = () => {
     const dir = dx > 0 ? -1 : 1, to = target(dir), far = Math.min(1, Math.abs(dx) / MONTH_SWIPE);
     if (!to) return stop();
@@ -416,37 +487,39 @@ function swipeMonths(target) {
     tag.classList.add('show');
     tag.classList.toggle('ready', far === 1);
     tag.style.setProperty('--far', far);
+    dragBoxes(dx);
   };
 
   document.addEventListener('pointerdown', (e) => {
-    if (!e.isPrimary) return stop(); // con dos dedos, nada
+    if (!e.isPrimary) { stop(); restBoxes(); return; } // con dos dedos, nada
     id = null;
     if (e.pointerType === 'mouse' || !e.target.closest('main, #topbar')) return;
     if (e.clientX < 20 || e.clientX > innerWidth - 20) return; // los bordes son del gesto de volver del iPhone
     if (document.querySelector('.tx.swiping') || !target(1) || busy(e.target)) return;
     id = e.pointerId; x0 = e.clientX; y0 = e.clientY; t0 = performance.now(); dx = 0;
-    onRow = !!e.target.closest('#txList .tx');
   });
   document.addEventListener('pointermove', (e) => {
     if (e.pointerId !== id) return;
     const mx = e.clientX - x0, my = e.clientY - y0;
-    if (!monthSwiping) {
+    if (!moving) {
       if (Math.abs(my) > 10 && Math.abs(my) > Math.abs(mx)) { id = null; return; }
       if (Math.abs(mx) < 14 || Math.abs(mx) < Math.abs(my) * 1.5) return;
-      if ((onRow && mx < 0) || document.querySelector('.tx.swiping')) { id = null; return; } // es «Borrar»
-      monthSwiping = true;
+      if (document.querySelector('.tx.swiping')) { id = null; return; } // se ha abierto «Borrar»
+      moving = true;
+      x0 += mx > 0 ? 14 : -14; // que las cajas no den un salto al empezar
     }
-    dx = onRow ? Math.max(0, mx) : mx;
+    dx = e.clientX - x0;
     show();
   });
   const end = (e) => {
     if (e.pointerId !== id) return;
-    const swiped = monthSwiping, x = dx;
+    const swiped = moving, x = dx;
     const quick = Math.abs(x) > 36 && Math.abs(x) / Math.max(1, performance.now() - t0) > 0.45;
     stop();
     if (!swiped) return;
     swallowUntil = performance.now() + 350;
     if (e.type === 'pointerup' && (Math.abs(x) >= MONTH_SWIPE || quick)) target(x > 0 ? -1 : 1)?.go();
+    else restBoxes();
   };
   document.addEventListener('pointerup', end);
   document.addEventListener('pointercancel', end);

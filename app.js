@@ -1620,14 +1620,17 @@ function render() {
 /** Cambia de mes o de año: el contenido entra por el lado que toca. */
 function goMonth(ym) {
   if (ym === view.month) return;
+  const dir = ym > view.month ? 1 : -1;
   const pinned = view.tab === 'list' && $('#listPin').classList.contains('pinned');
-  playEnter(ym > view.month ? 1 : -1);
   view.month = ym;
   calTarget = null;
-  render();
-  // A media lista: el mes nuevo empieza por arriba (o por la semana de hoy), con el calendario o el filtro a la vista
-  const first = weekGroups().find((g) => 'now' in g.dataset) || weekGroups()[0];
-  if (pinned && first) scrollToWeek(Number(first.dataset.week), 'auto');
+  slideTo(dir, () => {
+    playEnter('month');
+    render();
+    // A media lista: el mes nuevo empieza por arriba (o por la semana de hoy), con el calendario o el filtro a la vista
+    const first = weekGroups().find((g) => 'now' in g.dataset) || weekGroups()[0];
+    if (pinned && first) scrollToWeek(Number(first.dataset.week), 'auto');
+  });
 }
 /** A dónde lleva deslizar a los lados: otro mes en Movimientos y Mes, otro año en Anual (dir: -1 atrás, 1 adelante). */
 function swipeTarget(dir) {
@@ -2058,7 +2061,7 @@ function renderCalendar(list) {
 }
 
 /* --- El calendario sigue a la lista: marca la semana que se está viendo --- */
-const weekGroups = () => [...document.querySelectorAll('#txList .week-group')];
+const weekGroups = () => [...document.querySelectorAll('#txList .week-group:not(.slide-out)')];
 /** Dónde empieza la lista a la vista: debajo del calendario y el filtro (si se quedan fijos) o de la barra de arriba. */
 function listTop() {
   const pin = $('#listPin'), css = getComputedStyle(pin);
@@ -2069,7 +2072,7 @@ let calTarget = null, calTimer; // semana a la que se está yendo tras tocarla: 
 
 function markWeek(from) {
   view.calWeek = from;
-  $$('#calMonth .cal-row[data-week]').forEach((r) => {
+  $$('#calMonth:not(.slide-out) .cal-row[data-week]').forEach((r) => {
     const on = Number(r.dataset.week) === from;
     r.classList.toggle('on', on);
     r.querySelector('.cal-week').setAttribute('aria-current', String(on));
@@ -2109,7 +2112,7 @@ function releaseTarget(ms) {
 }
 /** Señala un momento los movimientos del día tocado. */
 function hintDay(day) {
-  for (const row of $$('#txList .tx')) {
+  for (const row of $$('#txList .week-group:not(.slide-out) .tx')) {
     row.classList.remove('hint');
     if (Number(row.dataset.day) !== day) continue;
     void row.offsetWidth; // reinicia la animación si se toca dos veces
@@ -2157,6 +2160,8 @@ function renderList() {
         inc.length ? weekTotal('in', 'Ingresos', incSum < 0 ? fmtSigned(incSum) : fmt(incSum)) : null),
       items.length ? el('div', { class: 'day-group week-list' }, items.map(listRow)) : null);
   }).filter(Boolean));
+  box.lastElementChild.classList.add('last');
+  box.lastElementChild.append(el('p', { class: 'list-hint' }, 'Mantén pulsado un movimiento para borrarlo'));
   followList();
 }
 
@@ -4512,8 +4517,8 @@ function removeInvOp(op) {
   });
 }
 
-/** Borrar deslizando en Movimientos: sin preguntar, porque se puede deshacer (salvo los compartidos). */
-async function deleteBySwipe(id, leave) {
+/** Borrar desde la lista de Movimientos (manteniendo pulsado): sin preguntar, porque se puede deshacer (salvo los compartidos). */
+async function deleteFromList(id, leave) {
   const owner = profile;
   const find = () => profile === owner && state.transactions.find((x) => x.id === id);
   let t = find();
@@ -5060,7 +5065,7 @@ function bindEvents() {
   restDeco();
   $$('.segmented').forEach(slidingThumb);
   $('.search-open span').replaceChildren(lineIcon('search'));
-  swipeToDelete($('#txList'), '.tx', deleteBySwipe);
+  holdToDelete($('#txList'), '.tx', deleteFromList);
   swipeMonths(swipeTarget);
   dragToClose($('#backdrop'), closeSheet);
   dragToClose($('#notifBackdrop'), () => closeNotifs());

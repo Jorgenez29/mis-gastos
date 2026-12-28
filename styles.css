@@ -1593,7 +1593,8 @@ html, body { touch-action: pan-x pan-y; }
 :root[data-enter="right"] { --dx: 26px; --dy: 0px; }
 :root[data-enter="left"] { --dx: -26px; --dy: 0px; }
 :root[data-enter="up"] { --dx: 0px; --dy: 18px; }
-@keyframes enter { from { opacity: 0; transform: translate(var(--dx), var(--dy)); } }
+:root[data-enter="month"] { --dx: 0px; --dy: 0px; --enter-o: 1; }
+@keyframes enter { from { opacity: var(--enter-o, 0); transform: translate(var(--dx), var(--dy)); } }
 @keyframes grow-y { from { transform: scaleY(0); } }
 @keyframes grow-x { from { transform: scaleX(0); } }
 :root[data-enter] .tab > *:not(#yearView):not(#globalView):not(.list-main), :root[data-enter] #listPin > *, :root[data-enter] #yearView > *, :root[data-enter] #globalView > *,
@@ -1636,9 +1637,9 @@ html, body { touch-action: pan-x pan-y; }
 @media (max-width: 374px) { .tabbar { left: 4px; right: 4px; } .tab-btn > span:last-child { font-size: 9px; letter-spacing: -0.3px; } }
 main { overflow-x: clip; } /* lo que entra de lado no ensancha la página */
 
-/* ---------- Deslizar para borrar (motion.js) ---------- */
+/* ---------- Mantener pulsado para borrar (motion.js) ---------- */
 .week-list { position: relative; }
-.week-list .tx { touch-action: pan-y; -webkit-user-select: none; user-select: none; }
+.week-list .tx { touch-action: pan-y; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .week-list .tx.swiping { z-index: 1; }
 .swipe-del {
   position: absolute; right: 0;
@@ -2452,7 +2453,8 @@ body.locked .app-deco { visibility: hidden; } /* detrás de la pantalla de entra
 .week-list .tx-title { font-weight: 600; }
 .week-list .tx-amount { font-weight: 700; }
 .week-list .cat-icon[style*="--c"] { background: linear-gradient(135deg, color-mix(in srgb, var(--c) 30%, transparent), color-mix(in srgb, var(--c) 14%, transparent)); }
-.week-list .swipe-del { border-radius: 12px; }
+.week-list .swipe-del { border-radius: 12px; transition: width .32s var(--ease-spring), opacity .2s; }
+.list-hint { margin: 14px 0 0; color: var(--muted); font-size: 12px; text-align: center; }
 
 .cal-body { --k: var(--expense); padding: 10px 8px 12px; }
 .cal-body.income { --k: var(--income); }
@@ -2491,7 +2493,7 @@ body.locked .app-deco { visibility: hidden; } /* detrás de la pantalla de entra
   }
   #listPin.open.pinned::before { top: calc(-6px - var(--safe-top)); }
   /* Sitio para que también la última semana llegue arriba */
-  .list-main.roomy .week-group:last-child { min-height: calc(100vh - var(--pin-top) - var(--pin-h, 0px) - var(--safe-bottom) - var(--end)); }
+  .list-main.roomy .week-group.last:not(.slide-out) { min-height: calc(100vh - var(--pin-top) - var(--pin-h, 0px) - var(--safe-bottom) - var(--end)); }
 }
 @media (min-width: 744px) and (min-height: 500px) {
   .cal-row { grid-template-columns: repeat(7, minmax(0, 1fr)) 84px; gap: 6px; }
@@ -2510,6 +2512,10 @@ body.locked .app-deco { visibility: hidden; } /* detrás de la pantalla de entra
 
 /* ---------- Deslizar a los lados para cambiar de mes o de año (motion.js) ---------- */
 main, #topbar { touch-action: pan-y; }
+/* Copia de una caja que se va al cambiar de mes o de año */
+.slide-out { position: absolute !important; left: 0; top: 0; margin: 0 !important; box-sizing: border-box; pointer-events: none; }
+.slide-out, .slide-out * { animation: none !important; }
+main:has(.slide-out) { position: relative; overflow-y: clip; } /* que no se salgan ni alarguen la página */
 main { min-height: calc(100vh - var(--bar-h, 0px)); min-height: calc(100dvh - var(--bar-h, 0px)); } /* también en el hueco de debajo, si hay poco */
 .swipe-tag {
   position: fixed; z-index: 30; top: 50%; left: 14px; pointer-events: none;

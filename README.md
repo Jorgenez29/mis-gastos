@@ -8,7 +8,7 @@ App web instalable para registrar gastos e ingresos. Funciona sin conexión y gu
   elegida salen de más a menos usadas (lo reciente pesa más: cada 60 días un uso cuenta la mitad) y, al escribir
   una nota, se sugiere cualquiera que se haya puesto antes
 - Selector directo de los 12 meses; las flechas cambian de año. En Movimientos y Mes, deslizar a los lados cambia de mes; en Anual, de año
-- Deslizar un movimiento a la izquierda enseña «Borrar» (solo borra al tocarlo)
+- Mantener pulsado un movimiento enseña «Borrar» (solo borra al tocarlo)
 - En Movimientos, gráfico plegable con el gasto acumulado día a día del mes frente al mismo mes de los 4 años anteriores
 - La lista de Movimientos va por semanas, con un filtro (todo, gastos o ingresos) y un calendario plegable con lo gastado cada día
   y cada semana. El filtro se queda fijo arriba y, si está abierto, también
