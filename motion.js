@@ -233,7 +233,8 @@ function showFlashed() {
   const row = document.querySelector('main .tab:not([hidden]) .flash');
   if (!row) return;
   const r = row.getBoundingClientRect();
-  const top = [...document.querySelectorAll('.topbar')].reduce((a, h) => Math.max(a, h.getBoundingClientRect().bottom), 0);
+  let top = [...document.querySelectorAll('.topbar')].reduce((a, h) => Math.max(a, h.getBoundingClientRect().bottom), 0);
+  if (row.closest('.list-main')) top = Math.max(top, listTop()); // el calendario fijo tapa la lista (app.js)
   const bar = document.querySelector('.tabbar').getBoundingClientRect().top;
   const bottom = bar > innerHeight / 2 ? bar : innerHeight; // en pantallas anchas el menú está a la izquierda
   if (r.top >= top && r.bottom <= bottom) return;
@@ -313,7 +314,7 @@ function swipeToDelete(list, rowSel, remove) {
     r.style.transition = 'transform .2s ease-in, opacity .2s, margin-bottom .22s var(--ease-out) .12s';
     r.style.transform = 'translateX(-110%)';
     r.style.opacity = '0';
-    r.style.marginBottom = -(h + 8) + 'px'; // las de abajo suben a su sitio
+    r.style.marginBottom = -h + 'px'; // las de abajo suben a su sitio
     b.classList.add('gone');
     setTimeout(ok, 350);
   });

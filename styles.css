@@ -586,41 +586,6 @@ main {
 .pnl-preview .pnl-row.total { border-top: 0.5px solid var(--separator); margin-top: 4px; padding-top: 8px; font-size: 17px; }
 .muted-text { font-size: 13px; color: var(--muted); margin-top: 6px; }
 
-/* =========================================================
- * Movimientos en dos columnas: gastos | ingresos
- * ========================================================= */
-.tx-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: start; margin-top: 18px; }
-.tx-col { min-width: 0; }
-.tx-col-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--muted);
-  text-transform: uppercase;
-  letter-spacing: 0.02em;
-  margin: 0 6px 6px;
-}
-.tx-col-head .count { font-weight: 500; }
-.tx-col-list { background: var(--card); border-radius: var(--radius); overflow: hidden; }
-.tx-col-empty {
-  background: var(--card);
-  border-radius: var(--radius);
-  padding: 18px 10px;
-  text-align: center;
-  font-size: 13px;
-  color: var(--muted);
-}
-.mini-tx { display: block; width: 100%; text-align: left; padding: 10px 12px; position: relative; }
-.mini-tx:active { background: var(--fill); }
-.mini-tx + .mini-tx::before {
-  content: "";
-  position: absolute;
-  top: 0; left: 12px; right: 0;
-  border-top: 0.5px solid var(--separator);
-}
-.mini-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .mini-icon {
   flex: none;
   width: 24px; height: 24px;
@@ -629,10 +594,6 @@ main {
   place-items: center;
   font-size: 13px;
 }
-.mini-cat { font-size: 14px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.mini-amount { font-size: 16px; font-weight: 700; margin-top: 4px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.mini-sub { font-size: 12px; color: var(--muted); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-
 /* =========================================================
  * Logos y buscador de activos
  * ========================================================= */
@@ -1048,34 +1009,6 @@ body.locked { overflow: hidden; }
 .split-ico.out { background: var(--expense); }
 .split-ico.in { background: var(--income); }
 
-/* Columnas de gastos e ingresos */
-.tx-cols { gap: 12px; }
-.tx-col-head { align-items: center; padding: 0 4px 0 2px; margin-bottom: 8px; text-transform: none; letter-spacing: 0; }
-.tx-col-title { display: inline-flex; align-items: center; gap: 7px; font-size: 15px; font-weight: 700; color: var(--text); }
-.tx-col-title i { width: 10px; height: 10px; border-radius: 50%; }
-.tx-col.expense .tx-col-title i { background: var(--expense); box-shadow: 0 0 0 3px color-mix(in srgb, var(--expense) 18%, transparent); }
-.tx-col.income .tx-col-title i { background: var(--income); box-shadow: 0 0 0 3px color-mix(in srgb, var(--income) 18%, transparent); }
-.tx-col-head .count {
-  min-width: 22px;
-  padding: 2px 7px;
-  border-radius: 11px;
-  font-size: 12px;
-  font-weight: 700;
-  text-align: center;
-}
-.tx-col.expense .count { background: color-mix(in srgb, var(--expense) 13%, transparent); color: var(--expense); }
-.tx-col.income .count { background: color-mix(in srgb, var(--income) 14%, transparent); color: var(--income); }
-.tx-col-list { display: flex; flex-direction: column; gap: 8px; background: none; border-radius: 0; overflow: visible; }
-.tx-col-empty { border-radius: 18px; box-shadow: var(--card-shadow); }
-.mini-tx {
-  background: var(--card);
-  border-radius: 18px;
-  padding: 11px 12px 10px;
-  box-shadow: var(--card-shadow);
-  transition: transform .12s;
-}
-.mini-tx:active { transform: scale(0.97); background: var(--card); }
-.mini-tx + .mini-tx::before { display: none; }
 .mini-icon {
   width: 30px; height: 30px;
   border-radius: 10px;
@@ -1084,11 +1017,6 @@ body.locked { overflow: hidden; }
 .mini-icon[style*="--c"] {
   background: linear-gradient(135deg, color-mix(in srgb, var(--c) 30%, transparent), color-mix(in srgb, var(--c) 14%, transparent));
 }
-.mini-cat { font-weight: 600; }
-.mini-amount { font-size: 17px; font-weight: 800; margin-top: 7px; letter-spacing: -0.01em; }
-.tx-col.expense .mini-amount { color: var(--text); }
-.mini-sub { margin-top: 2px; }
-
 /* Meses: los no elegidos como tarjetas */
 .month-btn:not(.active) { background: var(--card); box-shadow: var(--card-shadow); }
 
@@ -1341,7 +1269,7 @@ body.locked { overflow: hidden; }
 }
 /* Oscuro elegido en Ajustes */
 :where(:root[data-theme="dark"]) .sheet-header #searchClose { color: color-mix(in srgb, var(--accent) 60%, #000); }
-#searchSeg button.active { background: var(--hero); color: #fff; font-weight: 700; }
+#searchSeg button.active, #listSeg button.active { background: var(--hero); color: #fff; font-weight: 700; }
 .list-group .row.search-range { justify-content: flex-start; }
 .list-group .row.search-range span:first-child { flex: 1; }
 .list-group .row.search-range input { flex: none; width: 72px; text-align: center; padding: 7px 4px; border-radius: 8px; background: var(--fill); color: var(--text); }
@@ -1436,7 +1364,7 @@ body.locked { overflow: hidden; }
 .numpad-save small { display: block; font-size: 13px; font-weight: 600; white-space: pre; margin-top: 1px; }
 #txForm.is-shared #quickShare { background: var(--duo); color: #fff; font-weight: 700; border-color: transparent; }
 .shared-tag { display: inline-block; max-width: 100%; margin-top: 5px; padding: 2px 8px; border-radius: 9px; background: var(--duo); color: #fff; font-size: 11px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.mini-tx.shared { box-shadow: inset 0 0 0 2px color-mix(in srgb, #5b63d3 60%, transparent), 0 4px 14px rgba(91, 99, 211, 0.18); }
+#txList .tx.shared { box-shadow: inset 0 0 0 2px color-mix(in srgb, #5b63d3 60%, transparent), 0 4px 14px rgba(91, 99, 211, 0.18); }
 
 /* Que el formulario rápido quepa con la muesca y la barra inferior del iPhone */
 #txForm.quick { max-height: calc(100% - var(--safe-top) - 8px); }
@@ -1604,12 +1532,12 @@ html, body { touch-action: pan-x pan-y; }
 /* Selectores con el fondo deslizante */
 .segmented { position: relative; --thumb: var(--seg-active); --thumb-glow: rgba(0, 0, 0, .12); --thumb-r: 7px; }
 #typeSeg, #yearSeg { --thumb-r: 11px; }
-#yearSeg, #searchSeg { --thumb: var(--hero); --thumb-glow: var(--hero-glow); }
+#yearSeg, #searchSeg, #listSeg { --thumb: var(--hero); --thumb-glow: var(--hero-glow); }
 #typeSeg:has([data-type="expense"].active) { --thumb: var(--expense); --thumb-glow: color-mix(in srgb, var(--expense) 40%, transparent); }
 #typeSeg:has([data-type="income"].active) { --thumb: var(--income); --thumb-glow: color-mix(in srgb, var(--income) 40%, transparent); }
 #typeSeg:has([data-type="investment"].active) { --thumb: var(--hero); --thumb-glow: var(--hero-glow); }
 .segmented button { position: relative; z-index: 1; transition: color .25s; }
-.segmented.has-thumb button.active, #yearSeg.has-thumb button.active, #searchSeg.has-thumb button.active,
+.segmented.has-thumb button.active, #yearSeg.has-thumb button.active, #searchSeg.has-thumb button.active, #listSeg.has-thumb button.active,
 #typeSeg.has-thumb button.active[data-type] { background: none; box-shadow: none; }
 .segmented.has-thumb::before {
   content: "";
@@ -1627,9 +1555,9 @@ html, body { touch-action: pan-x pan-y; }
 
 /* Todo lo que se toca responde al dedo */
 .btn, .icon-btn, .bell-btn, .profile-btn, .month-btn, .cat-btn, .quick-chip, .note-chip, .pk-btn, .num-key, .key,
-.numpad-save, .search-open, .split-step, .split-presets button, .lock-profile, .mini-tx, .text-btn { transition: transform .25s var(--ease-out), background .2s, opacity .2s; }
+.numpad-save, .search-open, .split-step, .split-presets button, .lock-profile, .text-btn { transition: transform .25s var(--ease-out), background .2s, opacity .2s; }
 .btn:active, .month-btn:active, .cat-btn:active, .quick-chip:active, .note-chip:active, .pk-btn:active, .search-open:active,
-.split-presets button:active, .numpad-save:active, .mini-tx:active { transform: scale(.96); transition-duration: .06s; }
+.split-presets button:active, .numpad-save:active { transform: scale(.96); transition-duration: .06s; }
 .icon-btn:active, .bell-btn:active, .num-key:active, .key:active, .split-step:active, .profile-btn:active, .text-btn:active { transform: scale(.9); transition-duration: .06s; }
 .tx { transition: background .25s; }
 
@@ -1668,13 +1596,13 @@ html, body { touch-action: pan-x pan-y; }
 @keyframes enter { from { opacity: 0; transform: translate(var(--dx), var(--dy)); } }
 @keyframes grow-y { from { transform: scaleY(0); } }
 @keyframes grow-x { from { transform: scaleX(0); } }
-:root[data-enter] .tab > *:not(#yearView):not(#globalView):not(#txList), :root[data-enter] #yearView > *, :root[data-enter] #globalView > *,
-:root[data-enter] .tx-col-head, :root[data-enter] .tx-col-list > *, :root[data-enter] #txList > .empty { animation: enter .42s var(--ease-out) backwards; }
+:root[data-enter] .tab > *:not(#yearView):not(#globalView):not(.list-main), :root[data-enter] .list-main > *:not(#txList), :root[data-enter] #yearView > *, :root[data-enter] #globalView > *,
+:root[data-enter] .week-group, :root[data-enter] #txList > .empty { animation: enter .42s var(--ease-out) backwards; }
 :root[data-enter] .tab > :nth-child(2), :root[data-enter] #yearView > :nth-child(2), :root[data-enter] #globalView > :nth-child(2) { animation-delay: .03s; }
-:root[data-enter] .tab > :nth-child(3), :root[data-enter] #yearView > :nth-child(3), :root[data-enter] #globalView > :nth-child(3), :root[data-enter] .tx-col-head { animation-delay: .06s; }
-:root[data-enter] .tab > :nth-child(n+4), :root[data-enter] #yearView > :nth-child(n+4), :root[data-enter] #globalView > :nth-child(n+4), :root[data-enter] .tx-col-list > :nth-child(1) { animation-delay: .09s; }
-:root[data-enter] .tx-col-list > :nth-child(2) { animation-delay: .12s; }
-:root[data-enter] .tx-col-list > :nth-child(n+3) { animation-delay: .15s; }
+:root[data-enter] .tab > :nth-child(3), :root[data-enter] #yearView > :nth-child(3), :root[data-enter] #globalView > :nth-child(3) { animation-delay: .06s; }
+:root[data-enter] .tab > :nth-child(n+4), :root[data-enter] #yearView > :nth-child(n+4), :root[data-enter] #globalView > :nth-child(n+4), :root[data-enter] .list-main > * { animation-delay: .09s; }
+:root[data-enter] .week-group { animation-delay: .12s; }
+:root[data-enter] .week-group:nth-child(n+2) { animation-delay: .15s; }
 :root[data-enter] .chart-svg .bar { transform-box: fill-box; transform-origin: 50% 100%; animation: grow-y .55s var(--ease-out) .1s backwards; }
 :root[data-enter] .chart-svg .bar.d-neg { transform-origin: 50% 0; }
 :root[data-enter] .cat-row .bar > span, :root[data-enter] .budget .bar > span { transform-origin: 0 50%; animation: grow-x .6s var(--ease-out) .12s backwards; }
@@ -1682,7 +1610,7 @@ html, body { touch-action: pan-x pan-y; }
 @keyframes pop { from { transform: scale(.84); } }
 
 /* Lo recién guardado destella dos veces (el retraso lo pone motion.js) */
-.mini-tx.flash, .tx.flash { position: relative; z-index: 1; animation: flash 1.8s ease-in-out both !important; }
+.tx.flash { position: relative; z-index: 1; animation: flash 1.8s ease-in-out both !important; }
 @keyframes flash {
   0%, 38%, 100% { background-color: var(--card); box-shadow: var(--card-shadow), 0 0 0 0 transparent; transform: none; }
   16%, 58% {
@@ -1709,9 +1637,9 @@ html, body { touch-action: pan-x pan-y; }
 main { overflow-x: clip; } /* lo que entra de lado no ensancha la página */
 
 /* ---------- Deslizar para borrar (motion.js) ---------- */
-.tx-col-list { position: relative; }
-.mini-tx { touch-action: pan-y; -webkit-user-select: none; user-select: none; }
-.mini-tx.swiping { z-index: 1; }
+.week-list { position: relative; }
+.week-list .tx { touch-action: pan-y; -webkit-user-select: none; user-select: none; }
+.week-list .tx.swiping { z-index: 1; }
 .swipe-del {
   position: absolute; right: 0;
   width: max(0px, calc(var(--open, 0px) - 6px));
@@ -1839,8 +1767,6 @@ button.set-row::after { content: ""; flex: none; width: 7px; height: 7px; margin
 .wait-tag i { flex: none; width: 7px; height: 7px; border-radius: 50%; background: currentColor; animation: wait-dot 1.6s ease-in-out infinite; }
 .wait-tag.mine { background: var(--wait); color: #2b1800; }
 @keyframes wait-dot { 50% { opacity: .25; transform: scale(.7); } }
-.mini-tx.waiting { background: color-mix(in srgb, var(--wait) 12%, var(--card)); box-shadow: inset 0 0 0 2px var(--wait), 0 4px 14px color-mix(in srgb, var(--wait) 24%, transparent); }
-.mini-tx .wait-tag { padding: 3px 9px; font-size: 11px; }
 .tab-btn:not(.active) { color: color-mix(in srgb, var(--text) 68%, var(--card)); } /* se leen bien sobre la barra teñida */
 
 /* ---------- Meter un gasto o ingreso: arriba, el color de la categoría; abajo, sin cajas ---------- */
@@ -2418,7 +2344,6 @@ body.locked .app-deco { visibility: hidden; } /* detrás de la pantalla de entra
   /* Dos columnas */
   .cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--gap); align-items: start; }
   .col { min-width: 0; }
-  .tx-cols { gap: var(--gap); }
   #fixedLists:has(.expense):has(.income, .investment) { display: grid; grid-template: auto 1fr / repeat(2, minmax(0, 1fr)); gap: 0 var(--gap); align-items: start; }
   #fixedLists > .fixed-group { grid-column: 1; }
   #fixedLists > .fixed-group.expense { grid-column: 2; grid-row: 1 / span 2; } /* los gastos, a la derecha; ingresos e inversiones, a la izquierda */
@@ -2475,7 +2400,6 @@ body.locked .app-deco { visibility: hidden; } /* detrás de la pantalla de entra
 
   /* El resumen a un lado y la lista al otro (el resumen se queda a la vista, más abajo) */
   #tab-list:not([hidden]), #tab-shared:not([hidden]) { display: grid; grid-template-columns: minmax(300px, 360px) minmax(0, 1fr); gap: 0 var(--gap); align-items: start; }
-  #tab-list .tx-cols { margin-top: 12px; }
   #sharedLists > .day-header:first-child { margin-top: 0; }
 }
 
@@ -2487,7 +2411,7 @@ body.locked .app-deco { visibility: hidden; } /* detrás de la pantalla de entra
 
 /* Con ratón: lo que se puede pulsar responde al pasar por encima */
 @media (hover: hover) and (pointer: fine) {
-  .mini-tx:hover, .tx:not(.waiting):hover, .row.link:hover, .sug-row:hover, .search-open:hover, .inv-fold-head:hover { background-color: color-mix(in srgb, var(--accent) 9%, var(--card)); }
+  .tx:not(.waiting):hover, .row.link:hover, .sug-row:hover, .search-open:hover, .inv-fold-head:hover { background-color: color-mix(in srgb, var(--accent) 9%, var(--card)); }
   .month-btn:not(.active):hover, .icon-btn:hover, .bell-btn:hover, .profile-btn:hover { background-color: color-mix(in srgb, var(--accent) 16%, var(--card)); }
   .tab-btn:not(.active):hover { color: var(--accent); }
   .fab:hover, .btn:hover, .numpad-save:hover { filter: brightness(1.06); }
@@ -2503,4 +2427,73 @@ body.locked .app-deco { visibility: hidden; } /* detrás de la pantalla de entra
 @media (hover: hover) and (pointer: fine) and (min-width: 744px) and (min-height: 500px) and (max-height: 700px) {
   .backdrop { padding: 12px 24px; }
   .numpad { --num-h: 33px !important; position: static; } /* si no cabe, se desplaza: que no tape los botones */
+}
+
+/* =========================================================
+ * Movimientos: calendario plegable, filtro y lista por semanas
+ * ========================================================= */
+#listSeg { margin: 14px 0 0; padding: 3px; border-radius: 13px; background: var(--card); box-shadow: var(--card-shadow); --thumb-r: 10px; }
+#listSeg button { min-height: 40px; border-radius: 10px; font-weight: 600; }
+#listSeg.has-thumb::before { top: 3px; bottom: 3px; }
+.list-main { min-width: 0; }
+.list-main.filtered { min-height: 100vh; min-height: 100dvh; } /* con la lista corta, el filtro no salta de sitio */
+.week-group { padding-top: 18px; }
+.week-head { display: flex; align-items: baseline; gap: 10px; margin: 0 6px 7px; font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.week-head h2 { flex: 1; min-width: 0; margin: 0; font-size: 15px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; }
+#listSeg + #txList > .week-group:first-child { padding-top: 14px; }
+.week-head .none { color: var(--muted); font-weight: 500; }
+.week-list .tx.hint { animation: hint 1.3s ease-in-out .35s; }
+@keyframes hint { 30%, 60% { background-color: color-mix(in srgb, var(--accent) 24%, var(--card)); } }
+.week-list { box-shadow: var(--card-shadow); }
+.week-list .tx { min-height: 58px; padding: 9px 14px; background: var(--card); }
+.week-list .tx.waiting { background: color-mix(in srgb, var(--wait) 12%, var(--card)); }
+.week-list .tx:active { background: color-mix(in srgb, var(--accent) 9%, var(--card)); }
+.week-list .tx-title { font-weight: 600; }
+.week-list .tx-amount { font-weight: 700; }
+.week-list .cat-icon[style*="--c"] { background: linear-gradient(135deg, color-mix(in srgb, var(--c) 30%, transparent), color-mix(in srgb, var(--c) 14%, transparent)); }
+.week-list .swipe-del { border-radius: 12px; }
+
+.cal-body { --k: var(--expense); padding: 10px 8px 12px; }
+.cal-body.income { --k: var(--income); }
+.cal-row { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)) 58px; gap: 4px; border-radius: 12px; }
+.cal-row + .cal-row { margin-top: 4px; }
+.cal-row.on { --shade: color-mix(in srgb, var(--accent) 24%, var(--card)); background: var(--shade); box-shadow: 0 0 0 3px var(--shade); }
+.cal-row { transition: background .2s, box-shadow .2s; }
+.cal-head { padding-bottom: 2px; color: var(--muted); font-size: 12px; font-weight: 600; text-align: center; }
+.cal-cell { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 46px; border-radius: 11px; background: color-mix(in srgb, var(--fill) 55%, transparent); font-variant-numeric: tabular-nums; }
+.cal-cell:is(.l1, .l2, .l3, .l4) { background: color-mix(in srgb, var(--k) var(--heat), var(--card)); }
+.cal-cell.l1 { --heat: 9%; } .cal-cell.l2 { --heat: 16%; } .cal-cell.l3 { --heat: 24%; } .cal-cell.l4 { --heat: 34%; }
+.cal-num { font-size: 15px; font-weight: 600; line-height: 18px; }
+.cal-amount { height: 14px; font-size: 12px; line-height: 14px; color: color-mix(in srgb, var(--k) 68%, var(--text)); }
+.cal-cell.future .cal-num { color: var(--muted); }
+.cal-cell.today .cal-num { min-width: 26px; padding: 0 5px; border-radius: 10px; background: var(--accent); color: var(--on-accent); font-weight: 800; text-align: center; }
+.cal-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--income); }
+.cal-cell .cal-dot { position: absolute; top: 4px; right: 4px; }
+.cal-week { height: 46px; border-radius: 11px; background: var(--fill); font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; letter-spacing: -0.02em; }
+.cal-row.on .cal-week { background: var(--accent); color: var(--on-accent); }
+.cal-cell, .cal-week { transition: transform .25s var(--ease-out), background .2s; }
+.cal-cell:active, .cal-week:active { transform: scale(.94); transition-duration: .06s; }
+.inv-fold-main small .cal-dot { margin-right: 2px; }
+
+/* Abierto, se queda arriba al bajar por la lista. En el iPhone ocupa el sitio de los meses, para que quepan más movimientos */
+@media (min-height: 600px) {
+  #calMonth.open { position: sticky; top: calc(var(--safe-top) + 6px); z-index: 11; }
+  #calMonth.open .inv-fold { margin-top: 14px; box-shadow: var(--card-shadow); }
+  #calMonth.pinned::before {
+    content: ""; position: absolute; z-index: -1; inset: calc(-6px - var(--safe-top)) -16px -8px;
+    background: var(--bg); border-bottom: 0.5px solid var(--separator);
+  }
+  /* Sitio para que también la última semana llegue arriba */
+  .list-main.with-cal .week-group:last-child { min-height: calc(100vh - var(--cal-h, 0px) - var(--safe-top) - var(--safe-bottom) - 160px); }
+}
+@media (min-width: 744px) and (min-height: 500px) {
+  .cal-row { grid-template-columns: repeat(7, minmax(0, 1fr)) 84px; gap: 6px; }
+  .cal-week { font-size: 15px; }
+}
+@media (min-width: 744px) and (min-height: 760px) { /* aquí caben los meses y el calendario */
+  #calMonth.open { top: var(--bar-h, 110px); z-index: 9; }
+  #calMonth.pinned::before { inset: 0 -12px -8px; }
+}
+@media (min-width: 1024px) and (min-height: 500px) {
+  .list-main > #calMonth > .inv-fold { margin-top: 0; }
 }

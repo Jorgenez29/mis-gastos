@@ -9,6 +9,8 @@ App web instalable para registrar gastos e ingresos. Funciona sin conexión y gu
   una nota, se sugiere cualquiera que se haya puesto antes
 - Selector directo de los 12 meses; las flechas cambian de año
 - En Movimientos, gráfico plegable con el gasto acumulado día a día del mes frente al mismo mes de los 4 años anteriores
+- La lista de Movimientos va por semanas, con un filtro (todo, gastos o ingresos) y un calendario plegable con lo gastado cada día
+  y cada semana. Abierto, se queda fijo arriba y marca la semana que se está viendo; al tocar un día, la lista va a su semana
 - Resumen del mes: cifras clave, comparación con la media del resto de meses y desglose por categoría
 - Resumen anual con gráficos: ingresos y gastos por mes, ahorro mensual, ingresos y gastos por categoría y tabla por mes
 - Inversiones (acciones, Bitcoin u otros): las compras no cuentan como gasto; al vender eliges qué compras vendes
