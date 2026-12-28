@@ -6,7 +6,7 @@
  * Importes en céntimos (enteros) para evitar errores de redondeo.
  * ========================================================= */
 
-const APP_VERSION = '54'; // el mismo número que CACHE en sw.js
+const APP_VERSION = '55'; // el mismo número que CACHE en sw.js
 const STORAGE_KEY = 'gastos-app-v1';
 
 /* Dónde se está usando, para los textos que lo nombran («en este iPhone»). El iPad se presenta como un Mac con pantalla táctil. */
@@ -1618,21 +1618,28 @@ function render() {
   resumeEnter();
 }
 
-/** Pinta otro mes u otro año y devuelve cómo deshacerlo, por si al deslizar se vuelve atrás. */
+/** Pinta otro mes u otro año. Devuelve cómo deshacerlo, por si al deslizar se vuelve atrás, y lo que se anima al llegar (ver openTurn). */
 function showMonth(ym) {
-  const was = view.month, y = window.scrollY;
-  const pinned = view.tab === 'list' && $('#listPin').classList.contains('pinned');
+  const was = view.month, y = window.scrollY, onList = view.tab === 'list', before = onList ? shownBalance : null;
+  const pinned = onList && $('#listPin').classList.contains('pinned');
   const paint = (m) => {
     view.month = m;
     calTarget = null;
-    shownBalance = null; // el balance llega ya con su cifra, sin contar
+    if (onList) shownBalance = null; // el balance no cuenta todavía: cuenta al llegar
     render();
   };
   paint(ym);
   // A media lista: el mes nuevo empieza por arriba (o por la semana de hoy), con el calendario o el filtro a la vista
   const first = weekGroups().find((g) => 'now' in g.dataset) || weekGroups()[0];
   if (pinned && first) scrollToWeek(Number(first.dataset.week), 'auto');
-  return () => { paint(was); window.scrollTo(0, y); };
+  return {
+    undo: () => { paint(was); window.scrollTo(0, y); },
+    ready: (page) => { if (before != null) page.querySelector('.balance')?.replaceChildren(fmt(before)); },
+    land: () => {
+      playEnter('month');
+      if (before != null && shownBalance != null) countTo($('#summary .balance'), before, shownBalance, fmt);
+    },
+  };
 }
 /** Cambia de mes o de año con un toque: la página nueva entra por el lado que toca. */
 function goMonth(ym) {
