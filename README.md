@@ -10,7 +10,7 @@ App web instalable para registrar gastos e ingresos. Funciona sin conexión y gu
 - Selector directo de los 12 meses; las flechas cambian de año
 - En Movimientos, gráfico plegable con el gasto acumulado día a día del mes frente al mismo mes de los 4 años anteriores
 - Resumen del mes: cifras clave, comparación con la media del resto de meses y desglose por categoría
-- Resumen anual con gráficos: ingresos y gastos por mes, ahorro mensual, gastos por categoría y tabla por mes
+- Resumen anual con gráficos: ingresos y gastos por mes, ahorro mensual, gastos e ingresos por categoría y tabla por mes
 - Inversiones (acciones, Bitcoin u otros): las compras no cuentan como gasto; al vender eliges qué compras vendes
   y el beneficio o la pérdida se apunta automáticamente en Ingresos › Inversiones
 - Buscador de acciones, ETFs y criptos con desplegable y logos (ver abajo)

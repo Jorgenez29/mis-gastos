@@ -6,7 +6,7 @@
  * Importes en céntimos (enteros) para evitar errores de redondeo.
  * ========================================================= */
 
-const APP_VERSION = '51'; // el mismo número que CACHE en sw.js
+const APP_VERSION = '52'; // el mismo número que CACHE en sw.js
 const STORAGE_KEY = 'gastos-app-v1';
 
 /* Dónde se está usando, para los textos que lo nombran («en este iPhone»). El iPad se presenta como un Mac con pantalla táctil. */
@@ -2555,10 +2555,12 @@ function renderOneYear() {
     })
   );
 
-  // 3) Gastos por categoría en el año (barras horizontales)
+  // 3) Gastos e ingresos por categoría en el año (barras horizontales)
   // Total del año y, debajo, lo que sale al mes en ese año (sin comparar con otros años)
   const noAvg = { n: 0, cat: { expense: new Map(), income: new Map() } };
-  $('#yearCats').replaceChildren(...categoryBreakdown(yearTx, 'expense', noAvg, { period: `en ${year}`, perMonth: elapsed, compare: false }));
+  const catOpts = { period: `en ${year}`, perMonth: elapsed, compare: false };
+  $('#yearCats').replaceChildren(...categoryBreakdown(yearTx, 'expense', noAvg, catOpts));
+  $('#yearIncomeCats').replaceChildren(...categoryBreakdown(yearTx, 'income', noAvg, catOpts));
 
   // 4) Tabla por mes (los mismos datos de los gráficos, en texto)
   const tr = (cells, tag = 'td') => el('tr', {}, cells.map((c, i) => el(tag, { class: i ? 'num' : '' }, c)));
