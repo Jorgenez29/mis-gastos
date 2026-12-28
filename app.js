@@ -6,7 +6,7 @@
  * Importes en céntimos (enteros) para evitar errores de redondeo.
  * ========================================================= */
 
-const APP_VERSION = '49'; // el mismo número que CACHE en sw.js
+const APP_VERSION = '50'; // el mismo número que CACHE en sw.js
 const STORAGE_KEY = 'gastos-app-v1';
 
 /* Dónde se está usando, para los textos que lo nombran («en este iPhone»). El iPad se presenta como un Mac con pantalla táctil. */
@@ -276,6 +276,15 @@ function parseAmount(input) {
   else if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, ''); // 1.500 = mil quinientos
   if (!/^\d+(\.\d{0,2})?$/.test(s)) return NaN;
   return Math.round(parseFloat(s) * 100);
+}
+/** Quita del campo lo que no sea cifra, punto o coma (y las comas de más), sin mover el cursor. */
+function keepNumeric(input) {
+  const clean = (s) => s.replace(/[^\d.,]/g, '').replace(/,/g, (c, i, all) => (all.indexOf(',') === i ? c : ''));
+  const v = clean(input.value);
+  if (v === input.value) return;
+  const caret = clean(input.value.slice(0, input.selectionStart)).length;
+  input.value = v;
+  input.setSelectionRange(caret, caret);
 }
 const centsToInput = (c) => (c / 100).toFixed(2).replace('.', ',');
 
@@ -4866,6 +4875,10 @@ function bindEvents() {
     dropOpen($('#backdrop'), $('#fab'));
   });
   $('#shareToggle').addEventListener('change', () => { updateShareUI(); updateQuickUI(); });
+  // Importes y cantidades del formulario: solo números. En captura, para limpiar antes de que nadie lea el campo
+  $('#txForm').addEventListener('input', (e) => {
+    if (e.target.matches('#amountInput, [inputmode="decimal"]')) keepNumeric(e.target);
+  }, true);
   $('#amountInput').addEventListener('input', () => {
     view.amountFresh = false;
     $('#amountFit').classList.remove('fresh');
