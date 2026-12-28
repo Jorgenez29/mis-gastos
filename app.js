@@ -6,7 +6,7 @@
  * Importes en céntimos (enteros) para evitar errores de redondeo.
  * ========================================================= */
 
-const APP_VERSION = '49'; // el mismo número que CACHE en sw.js
+const APP_VERSION = '50'; // el mismo número que CACHE en sw.js
 const STORAGE_KEY = 'gastos-app-v1';
 
 /* Dónde se está usando, para los textos que lo nombran («en este iPhone»). El iPad se presenta como un Mac con pantalla táctil. */
@@ -53,6 +53,7 @@ const CATEGORIES = {
     { id: 'flexible', name: 'Retribución flexible', icon: '🎫', color: '#ff9f0a' },
     { id: 'extra', name: 'Extra', icon: '💰', color: '#30b0c7' },
     { id: 'inversiones', name: 'Inversiones', icon: '📊', color: '#5856d6' },
+    { id: 'dividendos', name: 'Dividendos', icon: '🪙', color: '#a2845e' },
     { id: 'regalos-ing', name: 'Regalos', icon: '🎁', color: '#f43f5e' }, // los recibidos; los que se hacen son 'regalos'
     { id: 'otros-ing', name: 'Otros', icon: '📥', color: '#8e8e93' },
   ],
@@ -276,6 +277,15 @@ function parseAmount(input) {
   else if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, ''); // 1.500 = mil quinientos
   if (!/^\d+(\.\d{0,2})?$/.test(s)) return NaN;
   return Math.round(parseFloat(s) * 100);
+}
+/** Quita del campo lo que no sea cifra, punto o coma (y las comas de más), sin mover el cursor. */
+function keepNumeric(input) {
+  const clean = (s) => s.replace(/[^\d.,]/g, '').replace(/,/g, (c, i, all) => (all.indexOf(',') === i ? c : ''));
+  const v = clean(input.value);
+  if (v === input.value) return;
+  const caret = clean(input.value.slice(0, input.selectionStart)).length;
+  input.value = v;
+  input.setSelectionRange(caret, caret);
 }
 const centsToInput = (c) => (c / 100).toFixed(2).replace('.', ',');
 
@@ -2756,12 +2766,12 @@ function setFormType(type) {
 
 /**
  * Columnas de la rejilla de categorías para que todas las filas queden completas:
- * el mayor divisor del número de categorías que deje botones de al menos 60 px.
+ * el mayor divisor del número de categorías que deje botones de al menos 64 px.
  */
 function catColumns(n) {
   const avail = (roomy.matches ? 520 : Math.min(window.innerWidth, 640)) - 32; // ancho útil de la hoja (el de styles.css)
   for (let c = n; c > 1; c--) {
-    if (n % c === 0 && (avail - 8 * (c - 1)) / c >= 60) return c;
+    if (n % c === 0 && (avail - 8 * (c - 1)) / c >= 64) return c;
   }
   return 0;
 }
@@ -4866,6 +4876,10 @@ function bindEvents() {
     dropOpen($('#backdrop'), $('#fab'));
   });
   $('#shareToggle').addEventListener('change', () => { updateShareUI(); updateQuickUI(); });
+  // Importes y cantidades del formulario: solo números. En captura, para limpiar antes de que nadie lea el campo
+  $('#txForm').addEventListener('input', (e) => {
+    if (e.target.matches('#amountInput, [inputmode="decimal"]')) keepNumeric(e.target);
+  }, true);
   $('#amountInput').addEventListener('input', () => {
     view.amountFresh = false;
     $('#amountFit').classList.remove('fresh');
