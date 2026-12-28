@@ -6,7 +6,7 @@
  * Importes en céntimos (enteros) para evitar errores de redondeo.
  * ========================================================= */
 
-const APP_VERSION = '53'; // el mismo número que CACHE en sw.js
+const APP_VERSION = '54'; // el mismo número que CACHE en sw.js
 const STORAGE_KEY = 'gastos-app-v1';
 
 /* Dónde se está usando, para los textos que lo nombran («en este iPhone»). El iPad se presenta como un Mac con pantalla táctil. */
@@ -1620,9 +1620,22 @@ function render() {
 /** Cambia de mes o de año: el contenido entra por el lado que toca. */
 function goMonth(ym) {
   if (ym === view.month) return;
+  const pinned = view.tab === 'list' && $('#listPin').classList.contains('pinned');
   playEnter(ym > view.month ? 1 : -1);
   view.month = ym;
+  calTarget = null;
   render();
+  // A media lista: el mes nuevo empieza por arriba (o por la semana de hoy), con el calendario o el filtro a la vista
+  const first = weekGroups().find((g) => 'now' in g.dataset) || weekGroups()[0];
+  if (pinned && first) scrollToWeek(Number(first.dataset.week), 'auto');
+}
+/** A dónde lleva deslizar a los lados: otro mes en Movimientos y Mes, otro año en Anual (dir: -1 atrás, 1 adelante). */
+function swipeTarget(dir) {
+  const year = view.tab === 'year' && view.yearMode === 'year';
+  if (!profile || !(year || view.tab === 'list' || view.tab === 'stats')) return null;
+  const ym = shiftMonth(view.month, year ? dir * 12 : dir);
+  const label = year ? ym.slice(0, 4) : ym.slice(0, 4) === view.month.slice(0, 4) ? monthName(ym) : monthLabel(ym);
+  return { label, go: () => goMonth(ym) };
 }
 const TAB_ORDER = ['list', 'stats', 'year', 'fixed', 'shared', 'settings'];
 function goTab(tab) {
@@ -2066,7 +2079,8 @@ function markWeek(from) {
 /** Semana a la vista. Hasta que se llega a la lista, la de hoy (en otros meses, la primera de la lista). */
 function followList() {
   const pin = $('#listPin');
-  if (view.tab !== 'list' || pin.hidden) return;
+  if (view.tab !== 'list') return;
+  if (pin.hidden) return pin.classList.remove('pinned');
   const css = getComputedStyle(pin);
   const pinned = css.position === 'sticky' && pin.getBoundingClientRect().top <= parseFloat(css.top) + 1;
   pin.classList.toggle('pinned', pinned);
@@ -5047,6 +5061,7 @@ function bindEvents() {
   $$('.segmented').forEach(slidingThumb);
   $('.search-open span').replaceChildren(lineIcon('search'));
   swipeToDelete($('#txList'), '.tx', deleteBySwipe);
+  swipeMonths(swipeTarget);
   dragToClose($('#backdrop'), closeSheet);
   dragToClose($('#notifBackdrop'), () => closeNotifs());
   dragToClose($('#searchBackdrop'), () => closeSearch());

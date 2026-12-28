@@ -285,7 +285,8 @@ function dragToClose(backdrop, close) {
 }
 
 /**
- * Deslizar una fila a la izquierda: enseña «Borrar»; si se arrastra casi entera, la borra al soltar.
+ * Deslizar una fila a la izquierda: enseña «Borrar». Nunca borra al soltar: hay que tocar el botón, porque
+ * deslizar también cambia de mes (swipeMonths) y sería fácil borrar sin querer.
  * remove(id, leave): leave() anima la salida de la fila y avisa cuando ha terminado.
  */
 const SWIPE_OPEN = 76;
@@ -298,9 +299,7 @@ function swipeToDelete(list, rowSel, remove) {
     row.style.transition = animate ? 'transform .28s var(--ease-out)' : 'none';
     row.style.transform = x ? `translateX(${x}px)` : '';
     back.style.setProperty('--open', -x + 'px');
-    back.classList.toggle('full', -x > fullAt());
   };
-  const fullAt = () => Math.max(SWIPE_OPEN + 30, row.offsetWidth * 0.68);
   const shut = (animate = true) => {
     if (!row) return;
     const r = row, b = back;
@@ -353,6 +352,7 @@ function swipeToDelete(list, rowSel, remove) {
   });
   document.addEventListener('pointermove', (e) => {
     if (e.pointerId !== id) return;
+    if (monthSwiping) { id = null; return; } // este dedo está cambiando de mes
     const mx = e.clientX - x0, my = e.clientY - y0;
     if (!moving) {
       if (Math.abs(my) > 10 && Math.abs(my) > Math.abs(mx)) { id = null; return; }
@@ -363,7 +363,8 @@ function swipeToDelete(list, rowSel, remove) {
       moving = swallow = true;
     }
     if (!row || !row.isConnected) { id = null; moving = false; return; }
-    place(Math.min(0, base + mx), false);
+    const x = Math.min(0, base + mx);
+    place(x < -SWIPE_OPEN ? -SWIPE_OPEN + (x + SWIPE_OPEN) * 0.15 : x, false); // pasado el botón, cede poco
   });
   const end = (e) => {
     if (e.pointerId !== id) return;
@@ -371,8 +372,7 @@ function swipeToDelete(list, rowSel, remove) {
     if (!row || !row.isConnected) return;
     if (!moving) { if (swallow) shut(); return; }
     moving = false;
-    if (e.type === 'pointerup' && -dx > fullAt()) erase();
-    else if (e.type === 'pointerup' && -dx > SWIPE_OPEN / 2) place(-SWIPE_OPEN, true);
+    if (e.type === 'pointerup' && -dx > SWIPE_OPEN / 2) place(-SWIPE_OPEN, true);
     else shut();
   };
   document.addEventListener('pointerup', end);
@@ -381,6 +381,79 @@ function swipeToDelete(list, rowSel, remove) {
   list.addEventListener('click', (e) => {
     if (!swallow || e.target.closest('.swipe-del')) return;
     swallow = false;
+    e.stopPropagation(); e.preventDefault();
+  }, true);
+}
+
+/**
+ * Deslizar a los lados cambia de mes o de año: a la derecha, el anterior; a la izquierda, el siguiente.
+ * Mientras se arrastra, una etiqueta dice a cuál se va. Sobre un movimiento, a la izquierda sigue siendo «Borrar».
+ * target(dir) devuelve { label, go } o null si ahí no hay nada que cambiar.
+ */
+const MONTH_SWIPE = 70; // px para cambiar al soltar (menos, si el gesto es rápido)
+let monthSwiping = false;
+function swipeMonths(target) {
+  const tag = document.createElement('div');
+  tag.className = 'swipe-tag';
+  tag.setAttribute('aria-hidden', 'true');
+  document.body.append(tag);
+  let id = null, x0 = 0, y0 = 0, t0 = 0, dx = 0, onRow = false, swallowUntil = 0;
+
+  /** Lo que ya se mueve de lado con el dedo se queda como está: el gráfico de días, las tablas anchas… */
+  const busy = (node) => {
+    if (node.closest('input, select, textarea, [role="slider"], .swipe-del')) return true;
+    for (let n = node; n && n !== document.body; n = n.parentElement) {
+      if (n.scrollWidth > n.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(n).overflowX)) return true;
+    }
+    return false;
+  };
+  const stop = () => { id = null; monthSwiping = false; tag.classList.remove('show', 'ready'); };
+  const show = () => {
+    const dir = dx > 0 ? -1 : 1, to = target(dir), far = Math.min(1, Math.abs(dx) / MONTH_SWIPE);
+    if (!to) return stop();
+    tag.textContent = dir < 0 ? `‹ ${to.label}` : `${to.label} ›`;
+    tag.classList.toggle('next', dir > 0);
+    tag.classList.add('show');
+    tag.classList.toggle('ready', far === 1);
+    tag.style.setProperty('--far', far);
+  };
+
+  document.addEventListener('pointerdown', (e) => {
+    if (!e.isPrimary) return stop(); // con dos dedos, nada
+    id = null;
+    if (e.pointerType === 'mouse' || !e.target.closest('main, #topbar')) return;
+    if (e.clientX < 20 || e.clientX > innerWidth - 20) return; // los bordes son del gesto de volver del iPhone
+    if (document.querySelector('.tx.swiping') || !target(1) || busy(e.target)) return;
+    id = e.pointerId; x0 = e.clientX; y0 = e.clientY; t0 = performance.now(); dx = 0;
+    onRow = !!e.target.closest('#txList .tx');
+  });
+  document.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== id) return;
+    const mx = e.clientX - x0, my = e.clientY - y0;
+    if (!monthSwiping) {
+      if (Math.abs(my) > 10 && Math.abs(my) > Math.abs(mx)) { id = null; return; }
+      if (Math.abs(mx) < 14 || Math.abs(mx) < Math.abs(my) * 1.5) return;
+      if ((onRow && mx < 0) || document.querySelector('.tx.swiping')) { id = null; return; } // es «Borrar»
+      monthSwiping = true;
+    }
+    dx = onRow ? Math.max(0, mx) : mx;
+    show();
+  });
+  const end = (e) => {
+    if (e.pointerId !== id) return;
+    const swiped = monthSwiping, x = dx;
+    const quick = Math.abs(x) > 36 && Math.abs(x) / Math.max(1, performance.now() - t0) > 0.45;
+    stop();
+    if (!swiped) return;
+    swallowUntil = performance.now() + 350;
+    if (e.type === 'pointerup' && (Math.abs(x) >= MONTH_SWIPE || quick)) target(x > 0 ? -1 : 1)?.go();
+  };
+  document.addEventListener('pointerup', end);
+  document.addEventListener('pointercancel', end);
+  // Al soltar no se pulsa lo que haya debajo del dedo
+  document.addEventListener('click', (e) => {
+    if (performance.now() > swallowUntil) return;
+    swallowUntil = 0;
     e.stopPropagation(); e.preventDefault();
   }, true);
 }

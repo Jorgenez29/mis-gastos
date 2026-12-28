@@ -1651,7 +1651,6 @@ main { overflow-x: clip; } /* lo que entra de lado no ensancha la página */
   transition: opacity .2s;
 }
 .swipe-del .line-icon { transition: transform .25s var(--ease-spring); }
-.swipe-del.full .line-icon { transform: scale(1.35); }
 .swipe-del.gone { opacity: 0; }
 
 /* ---------- Anillo de gastos por categoría: anillo a la izquierda, categorías a la derecha ---------- */
@@ -2508,3 +2507,18 @@ body.locked .app-deco { visibility: hidden; } /* detrás de la pantalla de entra
   .list-main { --end: 48px; }
   #calMonth .inv-fold { margin-top: 0; }
 }
+
+/* ---------- Deslizar a los lados para cambiar de mes o de año (motion.js) ---------- */
+main, #topbar { touch-action: pan-y; }
+main { min-height: calc(100vh - var(--bar-h, 0px)); min-height: calc(100dvh - var(--bar-h, 0px)); } /* también en el hueco de debajo, si hay poco */
+.swipe-tag {
+  position: fixed; z-index: 30; top: 50%; left: 14px; pointer-events: none;
+  padding: 12px 18px; border-radius: 22px; background: var(--card); color: var(--text);
+  box-shadow: 0 8px 26px rgba(16, 24, 40, .22), 0 0 0 1px var(--separator);
+  font-size: 16px; font-weight: 700; white-space: nowrap;
+  opacity: 0; transform: translate(-40px, -50%); transition: opacity .2s, transform .2s var(--ease-out), background .15s, color .15s;
+}
+.swipe-tag.next { left: auto; right: 14px; transform: translate(40px, -50%); }
+.swipe-tag.show { opacity: calc(.35 + .65 * var(--far, 0)); transform: translate(calc(-40px * (1 - var(--far, 0))), -50%); transition: background .15s, color .15s; }
+.swipe-tag.next.show { transform: translate(calc(40px * (1 - var(--far, 0))), -50%); }
+.swipe-tag.ready { background: var(--accent); color: var(--on-accent); }
