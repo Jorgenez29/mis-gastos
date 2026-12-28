@@ -897,6 +897,7 @@ function unlock(p) {
 /** Cierra la sesión: se vacía todo lo que había en pantalla y se vuelve a elegir perfil. */
 function lock() {
   hideUndo();
+  closeTurn();
   for (const cancel of [...openDialogs]) cancel(); // nada de preguntas a medias sobre otro perfil
   cloudStop();
   if (!$('#backdrop').hidden) closeSheet();

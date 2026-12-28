@@ -444,6 +444,7 @@ function openTurn(dir, paint) {
   settleBoxes(fresh);
   tab.classList.add('turning');
   placeTurn(0);
+  return turn;
 }
 /** Termina ya: se ve la página de verdad (la nueva o, si se ha vuelto atrás, la de antes). */
 function closeTurn() {
@@ -486,7 +487,7 @@ function turnPage(dir, paint) {
  * target(dir) devuelve cómo pintarlo (ver openTurn) o null si ahí no hay nada que cambiar.
  */
 function swipePages(target) {
-  let f = null; // el dedo: { id, node, x0, y0, x, dir, far, marks }
+  let f = null; // el dedo: { id, node, x0, y0, x, dir, far, marks, turn }
 
   /** Lo que ya se mueve de lado con el dedo se queda como está: el gráfico de días, las tablas anchas… */
   const busy = (node) => {
@@ -502,10 +503,12 @@ function swipePages(target) {
     f = null;
   };
   const start = (dir) => {
+    const paint = target(dir);
+    if (!paint) return drop(); // se ha bloqueado mientras tanto
     f.dir = dir;
     f.x = null; // el dedo ha seguido mientras se pintaba: se cuenta desde donde esté ahora, sin saltos
     f.far = 0;
-    if (motionOk()) openTurn(dir, target(dir));
+    f.turn = motionOk() ? openTurn(dir, paint) : null;
   };
   function move(e) {
     const t = [...e.changedTouches].find((c) => c.identifier === f.id);
@@ -528,27 +531,27 @@ function swipePages(target) {
     const far = (f.x - t.clientX) * f.dir; // px hacia la página nueva
     if (far < -12) return start(-f.dir);  // ha dado la vuelta: la del otro lado
     f.far = Math.max(0, far);
-    if (turn) placeTurn(Math.min(1, f.far / turn.width));
+    if (f.turn && f.turn === turn) placeTurn(Math.min(1, f.far / turn.width));
   }
   function end(e) {
     if (![...e.changedTouches].some((c) => c.identifier === f.id)) return;
-    const { dir, marks, far, x0 } = f, width = turn ? turn.width : innerWidth;
+    const { dir, marks, far, x0, turn: mine } = f, width = mine ? mine.width : innerWidth;
     drop();
     if (!dir) return;
     const a = marks[0], b = marks[marks.length - 1];
     const speed = b.at > a.at && e.timeStamp - b.at < 70 ? ((a.x - b.x) * dir) / (b.at - a.at) : 0; // px/ms
     const go = e.type === 'touchend' && speed > -0.25 && (far > width * 0.28 || (speed > 0.25 && (x0 - b.x) * dir > 24));
-    if (turn) finishTurn(go, (speed * 1000) / width);
-    else if (go) target(dir)();
+    if (!mine) { if (go) target(dir)?.(); } // con «Reducir movimiento» no hay página que mover
+    else if (mine === turn) finishTurn(go, (speed * 1000) / width);
   }
   addEventListener('wheel', closeTurn, { passive: true });
   for (const zone of document.querySelectorAll('main, #topbar')) {
     zone.addEventListener('touchstart', (e) => {
       if (f) { // un segundo dedo: se deja como estaba
-        const { dir } = f;
+        const mine = f.turn;
         drop();
-        if (dir && turn) finishTurn(false);
-        return;
+        if (mine && mine === turn) finishTurn(false);
+        if (e.touches.length > 1) return;
       }
       const t = e.changedTouches[0];
       if (e.touches.length > 1 || t.clientX < 20 || t.clientX > innerWidth - 20) return; // los bordes son del gesto de volver del iPhone
