@@ -124,7 +124,7 @@ function showLockStart() {
 function showLockPanel(id) {
   lockState.pick = null;
   lockState.pin = '';
-  document.documentElement.dataset.profile = '';
+  paintProfile('');
   for (const p of ['lockChoose', 'lockPin', 'lockLogin', 'lockLoading']) $('#' + p).hidden = p !== id;
 }
 
@@ -467,7 +467,7 @@ function afterRemoteChange() {
   cloudPushNow();
   render();
   if (!$('#notifBackdrop').hidden) renderNotifs();
-  else if (hasNewNotifs() && $('#backdrop').hidden && $('#payBackdrop').hidden && $('#secBackdrop').hidden && !document.querySelector('.dialog-backdrop:not(.ghost)')) openNotifs();
+  else if (hasNewNotifs() && $('#backdrop').hidden && $('#payBackdrop').hidden && $('#secBackdrop').hidden && $('#colorsBackdrop').hidden && !document.querySelector('.dialog-backdrop:not(.ghost)')) openNotifs();
 }
 
 /** Claves de los avisos pendientes: cambian si llega uno nuevo (o un evento nuevo en uno que ya estaba). */
@@ -509,7 +509,7 @@ function cloudGoLive() {
   render();
   cloud.knownNotifs = notifKeys();
   if (!$('#notifBackdrop').hidden) renderNotifs(); // con los datos recién llegados
-  else if (myNotifications().actions.length && $('#backdrop').hidden && $('#payBackdrop').hidden && $('#secBackdrop').hidden) openNotifs();
+  else if (myNotifications().actions.length && $('#backdrop').hidden && $('#payBackdrop').hidden && $('#secBackdrop').hidden && $('#colorsBackdrop').hidden) openNotifs();
 }
 
 function diffOps(ops, path, map, list) {

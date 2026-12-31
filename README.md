@@ -33,7 +33,7 @@ App web instalable para registrar gastos e ingresos. Funciona sin conexión y gu
 - Si estos servicios fallan o no hay internet, la app sigue funcionando: se usan las listas incluidas,
   se muestra el emoji del tipo en lugar del logo y todo se puede introducir a mano.
 - A esos servicios solo se envía lo que escribes en el buscador de criptos y el ticker para el logo; nunca tus importes.
-- Apariencia en Ajustes: Automático (la del iPhone, por defecto), Claro u Oscuro
+- Apariencia en Ajustes: Automático (la del iPhone, por defecto), Claro u Oscuro, y los colores: cada perfil elige entre 18 temas (por defecto, azul para Jorge y violeta para Ana) o un modo aleatorio que cambia cada día
 
 ## Fijos (movimientos que se repiten cada mes)
 - Se crean con **Repetir** al añadir un gasto o ingreso, o activando **Repetir cada mes** en una compra.
@@ -59,7 +59,7 @@ App web instalable para registrar gastos e ingresos. Funciona sin conexión y gu
 - Es una protección frente a la otra persona que usa la app, no un cifrado: los datos están en localStorage sin
   cifrar (Jorge en `gastos-app-v1`, la clave original; Ana en `gastos-app-v1-ana`).
 - Copia de seguridad, restauración, exportación CSV y "Borrar todos los datos" afectan solo al perfil activo.
-- Para añadir otro perfil, agrega una entrada en `PROFILES` (app.js) y su color en styles.css.
+- Para añadir otro perfil, agrega una entrada en `PROFILES` (app.js) y su color en styles.css y en `OWN_THEME` (themes.js).
 
 ## Gastos compartidos
 - Al añadir un gasto (o un fijo de gasto) se puede activar **Compartir con Ana/Jorge**: se divide a medias, o con el

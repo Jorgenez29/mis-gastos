@@ -6,7 +6,7 @@
  * Importes en céntimos (enteros) para evitar errores de redondeo.
  * ========================================================= */
 
-const APP_VERSION = '55'; // el mismo número que CACHE en sw.js
+const APP_VERSION = '56'; // el mismo número que CACHE en sw.js
 const STORAGE_KEY = 'gastos-app-v1';
 
 /* Dónde se está usando, para los textos que lo nombran («en este iPhone»). El iPad se presenta como un Mac con pantalla táctil. */
@@ -327,6 +327,8 @@ function normalize(data) {
     .filter((x) => x && typeof x.raw === 'string' && x.raw.trim() && typeof x.name === 'string' && x.name.trim())
     .map((x) => ({ raw: x.raw.slice(0, 60), name: x.name.slice(0, 60) }));
   if (shops.length) s.settings.shops = shops;
+  const colors = cleanColors(st.colors); // tema de color elegido (themes.js)
+  if (colors) s.settings.colors = colors;
 
   s.transactions = data.transactions
     .filter(
@@ -694,8 +696,8 @@ function applyRecurring() {
 const avatar = (p, cls = 'avatar') => el('span', { class: cls, 'data-p': p.id, 'aria-hidden': 'true' }, p.emoji);
 
 function renderProfileUI() {
-  document.documentElement.dataset.profile = profile ? profile.id : '';
-  if (!profile) return;
+  if (!profile) { paintProfile(''); return; }
+  paintProfile(profile.id, { colors: state.settings.colors });
   $$('[data-profile-btn]').forEach((b) => {
     b.replaceChildren(avatar(profile), el('span', {}, profile.name), el('span', { class: 'chev', 'aria-hidden': 'true' }, '▾'));
     b.setAttribute('aria-label', `Perfil: ${profile.name}. Cambiar de perfil`);
@@ -785,7 +787,7 @@ function showLockPin(p, { fixed = false } = {}) {
   showLockPanel('lockPin');
   lockState.pick = p;
   lockState.pin = typed;
-  document.documentElement.dataset.profile = p.id; // colores del perfil elegido
+  paintProfile(p.id); // colores del perfil elegido
   $('#lockBack').hidden = fixed;
   if (!same) { // si ya se veía, no se repinta: el gato o el panda sigue con lo suyo
     const day = new Date().toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long' });
@@ -904,6 +906,7 @@ function lock() {
   closeNotifs(false);
   closePaySetup();
   closeSecurity();
+  closeColors();
   closeSearch(true);
   payLeave();
   profile = null;
@@ -2863,6 +2866,8 @@ function renderSettings() {
   renderSyncStatus();
   renderPayStatus();
   renderSecurityRow();
+  renderColorsRow();
+  if (!$('#colorsBackdrop').hidden) renderColors(); // puede haber cambiado en otro dispositivo
   $('#dataNote').textContent = (cloudMode()
     ? 'Tus datos se guardan en este dispositivo y en tu cuenta de la nube.'
     : 'Los datos se guardan solo en este dispositivo.') +
@@ -5060,6 +5065,7 @@ function setTheme(t) {
   if (t) localStorage.setItem(THEME_KEY, t);
   else localStorage.removeItem(THEME_KEY);
   applyTheme(t);
+  renderColorsRow();
 }
 
 /* ---------- Sin zoom ---------- */
@@ -5083,6 +5089,7 @@ function bindEvents() {
   dragToClose($('#searchBackdrop'), () => closeSearch());
   dragToClose($('#payBackdrop'), closePaySetup);
   dragToClose($('#secBackdrop'), closeSecurity);
+  dragToClose($('#colorsBackdrop'), closeColors);
   $('#prevYear').addEventListener('click', () => goMonth(shiftMonth(view.month, -12)));
   $$('#yearSeg button').forEach((b) =>
     b.addEventListener('click', () => {
@@ -5153,6 +5160,9 @@ function bindEvents() {
   $('#payUndo').addEventListener('click', payUndo);
   $('#payToggle').addEventListener('change', (e) => paySwitch(e.target.checked));
   $('#payClose').addEventListener('click', closePaySetup);
+  $('#colorsOpen').addEventListener('click', openColors);
+  $('#colorsClose').addEventListener('click', closeColors);
+  $('#colorsBackdrop').addEventListener('click', (e) => { if (e.target.id === 'colorsBackdrop') closeColors(); });
   $('#secOpen').addEventListener('click', openSecurity);
   $('#secClose').addEventListener('click', closeSecurity);
   $('#secBackdrop').addEventListener('click', (e) => { if (e.target.id === 'secBackdrop') closeSecurity(); });
@@ -5243,7 +5253,7 @@ function bindEvents() {
   // Escape cierra la hoja que esté encima (el formulario se abre sobre el buscador)
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
-    const open = [['#backdrop', closeSheet], ['#payBackdrop', closePaySetup], ['#secBackdrop', closeSecurity],
+    const open = [['#backdrop', closeSheet], ['#payBackdrop', closePaySetup], ['#secBackdrop', closeSecurity], ['#colorsBackdrop', closeColors],
       ['#notifBackdrop', closeNotifs], ['#searchBackdrop', closeSearch]].find(([id]) => !$(id).hidden);
     if (open) open[1]();
   });
@@ -5408,8 +5418,15 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') { hiddenAt = Date.now(); return; }
   if (typeof cloudResume === 'function') cloudResume(); // que lleguen ya los cambios del otro
   if (profile && hiddenAt && Date.now() - hiddenAt > AUTO_LOCK_MS) { lock(); return; }
+  newDayColors();
   if (applyRecurring() && $('#backdrop').hidden) render();
 });
+// Colores aleatorios: al cambiar de día, los del día nuevo
+function newDayColors() {
+  const who = document.documentElement.dataset.profile;
+  if (who && paintProfile(who) && !$('#colorsBackdrop').hidden) renderColors();
+}
+setInterval(newDayColors, 60 * 1000);
 setInterval(() => { if (applyRecurring() && $('#backdrop').hidden) render(); }, 60 * 60 * 1000);
 
 // Pide al navegador que no borre los datos por falta de espacio
