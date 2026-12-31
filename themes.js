@@ -298,9 +298,9 @@ function renderColors() {
     const on = c.random ? from.includes(t.id) : t.id === now;
     return el('button', {
       type: 'button', class: 'theme-tile' + (t.id === now ? ' now' : ''), 'data-theme-id': t.id, 'aria-pressed': String(on), onclick: () => pickTheme(t.id),
-      style: `--lb:${t.light.bg};--lh:${heroOf(t.light)};--l2:${t.light.b};--db:${t.dark.bg};--dh:${heroOf(t.dark)};--d2:${t.dark.b}`,
+      style: `--t-a:${midOf(t.light)};--t-b:${t.light.b}`,
     },
-    el('span', { class: 'theme-demo', 'aria-hidden': 'true' }, el('i'), el('i'), el('b', {}, on ? '✓' : '')),
+    el('span', { class: 'theme-dot', 'aria-hidden': 'true' }, c.random && on ? el('b', {}, '✓') : null),
     el('span', { class: 'theme-name' }, t.name),
     el('small', {}, c.random && t.id === now ? 'Hoy' : t.id === own ? 'El tuyo' : ''));
   };
@@ -314,7 +314,7 @@ function renderColors() {
     el('div', { class: 'theme-head' },
       el('p', {}, c.random ? `Hoy toca ${themeById(now).name}. Entran ${from.length} de ${all.length}: toca para quitar o poner.` : 'Toca un tema para ponerlo.'),
       c.random && c.from ? el('button', { type: 'button', class: 'text-btn', onclick: () => setColors({ ...c, from: undefined }) }, 'Todos') : null),
-    el('div', { class: 'theme-grid' }, order.map(tile)),
+    el('div', { class: 'theme-grid' + (c.random ? ' pick' : '') }, order.map(tile)),
     el('p', { class: 'theme-note' }, `Solo cambia el perfil de ${profile.name}${cloudMode() ? ', en todos sus dispositivos' : ''}. Claro u oscuro se elige en Apariencia.`));
   if (focus) { const b = $(`[data-theme-id="${focus}"]`); if (b) b.focus({ preventScroll: true }); }
 }
