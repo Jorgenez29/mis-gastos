@@ -5065,6 +5065,7 @@ function setTheme(t) {
   if (t) localStorage.setItem(THEME_KEY, t);
   else localStorage.removeItem(THEME_KEY);
   applyTheme(t);
+  renderColorsRow();
 }
 
 /* ---------- Sin zoom ---------- */

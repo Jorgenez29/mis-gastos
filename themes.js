@@ -1,7 +1,7 @@
 'use strict';
 
 /* =========================================================
- * Ajustes › Colores: los temas de color que puede llevar un perfil y el modo aleatorio (uno distinto cada día).
+ * Ajustes › Apariencia: los temas de color que puede llevar un perfil y el modo aleatorio (uno distinto cada día).
  *
  * Sin elegir nada, cada perfil lleva el suyo (styles.css): Jorge el azul y Ana el violeta. Con otro tema,
  * <html> lleva data-pal y sus colores van en una hoja de estilo que se escribe aquí.
@@ -154,7 +154,7 @@ function themeVars(t, who, dark) {
   if (dark) Object.assign(v, { '--card': c.card, '--fill': tint(c.a, 14), '--seg-active': tint(c.a, 24, c.card), '--separator': tint(c.a, 20), '--muted': tint(c.a, 28, '#9a9a9e') });
   if (t.kind) {
     Object.assign(v, { '--one': 'transparent', '--two': 'transparent', '--hero-glow': 'transparent', '--card-shadow': 'none', '--deco': c.b, '--expense': dark ? '#ff4d4d' : '#d60000', '--income': dark ? '#22c94f' : '#00852b' },
-      dark ? { '--muted': '#a0a0a0', '--separator': 'rgba(255, 255, 255, .14)', '--fill': 'rgba(255, 255, 255, .11)', '--seg-active': '#3a3a3a', '--flat-sheet': c.card, '--flat-side': tint(c.card, 60, c.bg) }
+      dark ? { '--muted': '#a0a0a0', '--separator': 'rgba(255, 255, 255, .14)', '--fill': 'rgba(255, 255, 255, .11)', '--seg-active': '#565656', '--flat-sheet': c.card, '--flat-side': tint(c.card, 60, c.bg) }
         : { '--muted': '#737373', '--card': t.id === 'crema' ? '#f2ecdf' : '#f5f5f5', '--seg-active': '#ffffff', '--s-saving': c.a, '--flat-sheet': c.bg, '--flat-side': tint(t.id === 'crema' ? '#f2ecdf' : '#f5f5f5', 65, c.bg) });
   }
   if (t.kind === 'gris') {
@@ -242,7 +242,7 @@ function paintProfile(who, opts = {}) {
   return true;
 }
 
-/* ---------- Ajustes › Colores ---------- */
+/* ---------- Ajustes › Apariencia ---------- */
 const myColors = () => cleanColors(state.settings.colors) || {};
 
 function setColors(next) {
@@ -256,11 +256,12 @@ function setColors(next) {
   renderColors();
 }
 
-/** En la fila de Ajustes: el tema puesto. */
+/** En la fila de Ajustes: claro u oscuro y el tema puesto. */
 function renderColorsRow() {
   if (!profile) return;
   const c = myColors();
-  $('#colorsStatus').textContent = c.random ? 'Aleatorio' : themeById(themeFor(profile.id, c)).name;
+  const mode = { light: 'Claro', dark: 'Oscuro' }[localStorage.getItem(THEME_KEY)] || 'Auto';
+  $('#colorsStatus').textContent = `${mode} · ${c.random ? 'Aleatorio' : themeById(themeFor(profile.id, c)).name}`;
 }
 
 function openColors() {
@@ -315,6 +316,6 @@ function renderColors() {
       el('p', {}, c.random ? `Hoy toca ${themeById(now).name}. Entran ${from.length} de ${all.length}: toca para quitar o poner.` : 'Toca un tema para ponerlo.'),
       c.random && c.from ? el('button', { type: 'button', class: 'text-btn', onclick: () => setColors({ ...c, from: undefined }) }, 'Todos') : null),
     el('div', { class: 'theme-grid' + (c.random ? ' pick' : '') }, order.map(tile)),
-    el('p', { class: 'theme-note' }, `Solo cambia el perfil de ${profile.name}${cloudMode() ? ', en todos sus dispositivos' : ''}. Claro u oscuro se elige en Apariencia.`));
+    el('p', { class: 'theme-note' }, `El color es del perfil de ${profile.name}${cloudMode() ? ', en todos sus dispositivos' : ''}. Claro u oscuro, solo de este dispositivo.`));
   if (focus) { const b = $(`[data-theme-id="${focus}"]`); if (b) b.focus({ preventScroll: true }); }
 }
