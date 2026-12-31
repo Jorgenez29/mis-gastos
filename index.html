@@ -18,6 +18,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="stylesheet" href="styles.css">
+  <script src="themes.js"></script>
   <script>
     // Apariencia elegida en Ajustes (sin elegir: la del sistema) y colores del perfil de este iPhone,
     // antes de pintar nada: así el fondo no cambia de color al salir el PIN
@@ -26,7 +27,7 @@
       if (t === 'light' || t === 'dark') root.dataset.theme = t;
       try {
         var link = JSON.parse(localStorage.getItem('gastos-nube'));
-        if (link && link.profile && localStorage.getItem('gastos-nube-desactivada') !== '1') root.dataset.profile = link.profile;
+        if (link && link.profile && localStorage.getItem('gastos-nube-desactivada') !== '1') paintProfile(link.profile);
       } catch (e) { /* sin cuenta vinculada */ }
     })();
   </script>
@@ -232,6 +233,7 @@
             <button type="button" data-theme-opt="dark">Oscuro</button>
           </div>
         </div>
+        <button class="row link set-row" id="colorsOpen"><span class="set-ico" style="--c:#e0457b"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.500a8.5 8.5 0 1 0 0 17c1.500 0 2-.9 2-1.800 0-1.400-1-1.700-1-2.900 0-1 .8-1.800 1.900-1.800h2.100a3.500 3.500 0 0 0 3.500-3.500c0-4-3.800-7-8.500-7zM7.500 12h.01M9.500 8h.01M14.500 8h.01"/></svg></span><span class="set-text">Colores</span><span class="row-value" id="colorsStatus"></span></button>
       </div>
 
       <h2 class="section-title">Sincronización</h2>
@@ -332,6 +334,18 @@
         <button type="button" class="text-btn strong" id="payClose">Cerrar</button>
       </div>
       <div id="payBody"></div>
+    </div>
+  </div>
+
+  <!-- Colores: el tema del perfil o uno distinto cada día -->
+  <div class="backdrop" id="colorsBackdrop" hidden>
+    <div class="sheet notif-sheet" role="dialog" aria-modal="true" aria-labelledby="colorsTitle">
+      <div class="sheet-header">
+        <span class="sheet-header-spacer"></span>
+        <h3 id="colorsTitle">Colores</h3>
+        <button type="button" class="text-btn strong" id="colorsClose">Cerrar</button>
+      </div>
+      <div id="colorsBody"></div>
     </div>
   </div>
 
