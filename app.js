@@ -6,7 +6,7 @@
  * Importes en céntimos (enteros) para evitar errores de redondeo.
  * ========================================================= */
 
-const APP_VERSION = '56'; // el mismo número que CACHE en sw.js
+const APP_VERSION = '57'; // el mismo número que CACHE en sw.js
 const STORAGE_KEY = 'gastos-app-v1';
 
 /* Dónde se está usando, para los textos que lo nombran («en este iPhone»). El iPad se presenta como un Mac con pantalla táctil. */
@@ -4266,7 +4266,7 @@ function warmSheet() {
 function closeSheet(saved = false) {
   const back = $('#backdrop'), drop = back.classList.contains('drop'); // salió del botón +: vuelve a él
   const from = drop ? dropLeft(back) : 0; // cerrada a medio abrir: vuelve desde donde estaba
-  const ghost = saved === true ? ghostSaved(back) : ghostOut(back, drop ? DROP_MS : undefined);
+  const ghost = saved === true ? ghostSaved(back) : ghostOut(back, drop ? DROP_MS + 2 * DROP_READY_MS : undefined);
   if (drop) {
     if (ghost) ghost.classList.remove('dropping');
     dropBack(ghost, $('#fab'), saved === true ? SAVED_MS : 0, from);
@@ -5343,6 +5343,7 @@ function bindEvents() {
   }, 250));
   $$('[data-device]').forEach((s) => { s.textContent = DEVICE; });
   $('#appVersion').textContent = APP_VERSION;
+  $('#lockVersion').textContent = `Versión ${APP_VERSION}`;
   applyTheme(localStorage.getItem(THEME_KEY) || '');
   $$('#themeSeg button').forEach((b) => b.addEventListener('click', () => setTheme(b.dataset.themeOpt)));
   $('#updateBtn').addEventListener('click', updateNow);

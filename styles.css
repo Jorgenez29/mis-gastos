@@ -1793,8 +1793,8 @@ button.set-row::after { content: ""; flex: none; width: 7px; height: 7px; margin
 .amount-eur { font-size: .5em; line-height: 1; font-weight: 600; letter-spacing: 0; opacity: .8; }
 #amountPanel.long .amount-box { font-size: 44px; }
 
-#txForm.quick #noteCard { position: relative; margin: 0 16px 4px; background: none; box-shadow: none; }
-#txForm.quick #noteCard .row { min-height: 38px; padding: 0; }
+#txForm.quick #noteCard { position: relative; margin: 0 16px 8px; border-radius: 14px; background: rgba(0, 0, 0, .17); box-shadow: inset 0 1px 3px rgba(0, 0, 0, .18), inset 0 0 0 1px rgba(255, 255, 255, .13); }
+#txForm.quick #noteCard .row { min-height: 38px; padding: 0 12px; }
 #txForm.quick #noteCard .row > span { display: none; }
 #txForm.quick #noteCard .row input { width: 100%; text-align: center; color: #fff; caret-color: #fff; font-size: 16px; padding: 7px 0; }
 #txForm.quick #noteCard .row input::placeholder { color: rgba(255, 255, 255, .82); opacity: 1; }
@@ -1891,9 +1891,9 @@ button.set-row::after { content: ""; flex: none; width: 7px; height: 7px; margin
 
 /* La hoja sale del botón + como una gota de cristal y vuelve a él: el movimiento está en motion.js (dropRun).
    Aquí nada se anima: solo cómo es el cristal. Animar otra cosa que no sea transform u opacity va a tirones en el iPhone. */
-:where(:root) { --glass: rgba(255, 255, 255, .34); --glass-rim: rgba(255, 255, 255, .95); }
-@media (prefers-color-scheme: dark) { :where(:root:not([data-theme="light"])) { --glass: rgba(120, 130, 150, .2); --glass-rim: rgba(255, 255, 255, .5); } }
-:where(:root[data-theme="dark"]) { --glass: rgba(120, 130, 150, .2); --glass-rim: rgba(255, 255, 255, .5); }
+:where(:root) { --glass: rgba(255, 255, 255, .74); --glass-rim: rgba(255, 255, 255, .95); }
+@media (prefers-color-scheme: dark) { :where(:root:not([data-theme="light"])) { --glass: rgba(38, 50, 72, .82); --glass-rim: rgba(255, 255, 255, .5); } }
+:where(:root[data-theme="dark"]) { --glass: rgba(38, 50, 72, .82); --glass-rim: rgba(255, 255, 255, .5); }
 .backdrop.drop, .backdrop.drop .sheet { animation: none; }
 .backdrop.drop { background: none; }
 .backdrop.drop::before { content: ""; position: absolute; inset: 0; background: rgba(10, 8, 20, .5); } /* se oscurece el fondo, no la gota */
@@ -1901,10 +1901,10 @@ button.set-row::after { content: ""; flex: none; width: 7px; height: 7px; margin
 :where(:root[data-theme="dark"]) .backdrop.drop::before { background: rgba(0, 0, 0, .65); }
 .backdrop.drop .sheet { position: relative; }
 .dropping .sheet, .dropping .sheet * { transition: none !important; }
+.dropping .sheet { will-change: opacity; }
+.hero-art span.still { animation: none; }
 .drop-frame { position: absolute; overflow: hidden; border-radius: 24px 24px 0 0; pointer-events: none; }
 .drop-glass { position: absolute; transform-origin: 50% 100%; will-change: transform; }
-/* La lente que desenfoca es un óvalo metido en la silueta: con bordes redondeados y no con un recorte, que cuesta mucho más */
-.drop-glass i { position: absolute; left: 0; top: 0; width: 100%; -webkit-backdrop-filter: blur(14px) saturate(1.8); backdrop-filter: blur(14px) saturate(1.8); }
 .drop-glass svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .drop-glass .glass { fill: var(--glass); }
 .drop-glass .edge { fill: none; stroke: var(--glass-rim); stroke-width: 5; opacity: .85; }
@@ -1946,6 +1946,9 @@ button.set-row::after { content: ""; flex: none; width: 7px; height: 7px; margin
 .lock-inner { position: relative; z-index: 1; }
 .lock-brand { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 0 0 clamp(8px, 2.6vh, 26px); font-size: 15px; font-weight: 700; letter-spacing: .02em; color: color-mix(in srgb, var(--text) 72%, transparent); }
 .lock-brand span { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 8px; background: var(--hero); color: #fff; font-size: 14px; font-weight: 800; box-shadow: 0 3px 10px var(--hero-glow); }
+
+/* La versión, abajo del todo: cabe en el margen de la pantalla */
+.lock-version { position: absolute; z-index: 1; left: 0; right: 0; bottom: calc(var(--safe-bottom) + 3px); margin: 0; text-align: center; font-size: 12px; line-height: 15px; color: color-mix(in srgb, var(--text) 62%, transparent); pointer-events: none; }
 
 /* El gato o el panda, en su círculo */
 .mascot {
@@ -2245,11 +2248,11 @@ body.locked .app-deco { visibility: hidden; } /* detrás de la pantalla de entra
 .pay-off { display: block; margin: 14px auto 10px; color: var(--expense); }
 
 /* Al abrir la app: primero solo el color de fondo (boot) y luego la pantalla de entrada entera, sin que nada se mueva (arrive) */
-.lock.boot .lock-inner, .lock.boot .deco { opacity: 0; will-change: opacity; }
-.lock.arrive .lock-inner { animation: fade .3s ease-out; }
+.lock.boot .lock-inner, .lock.boot .lock-version, .lock.boot .deco { opacity: 0; will-change: opacity; }
+.lock.arrive .lock-inner, .lock.arrive .lock-version { animation: fade .3s ease-out; }
 .lock.arrive .deco { animation: fade .7s ease-out; }
 .lock.boot .lock-who, .lock.boot .lock-profile, .lock.arrive .lock-who, .lock.arrive .lock-profile { animation: none; }
-@media (prefers-reduced-motion: reduce) { .lock.arrive .lock-inner, .lock.arrive .deco { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .lock.arrive .lock-inner, .lock.arrive .lock-version, .lock.arrive .deco { animation: none; } }
 
 /* La copia de la pantalla de entrada que se desvanece no repite sus animaciones de llegada */
 .lock.ghost .lock-who, .lock.ghost .lock-profile, .lock.ghost .pin-dots i, .lock.ghost .key, .lock.ghost .key::after { animation: none; }
