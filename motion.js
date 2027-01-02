@@ -58,7 +58,7 @@ function ghostOut(node, ms = 300) {
 /** Cierre tras guardar: el botón cambia a ✓, la hoja espera un instante y baja. */
 const SAVED_MS = 380;
 function ghostSaved(node) {
-  const ghost = ghostOut(node, SAVED_MS + (node.classList.contains('drop') ? DROP_MS : 300));
+  const ghost = ghostOut(node, SAVED_MS + (node.classList.contains('drop') ? DROP_MS + 2 * DROP_READY_MS : 300));
   if (!ghost) return null;
   ghost.classList.add('saved');
   const btn = ghost.querySelector('#numpad').hidden ? ghost.querySelector('#saveBtn') : ghost.querySelector('#numpadSave');
@@ -71,9 +71,12 @@ function ghostSaved(node) {
  * Todo lo que se mueve es tamaño, posición y transparencia (transform y opacity): es lo único que el
  * iPhone anima con la gráfica, sin repintar en cada fotograma. Por eso la gota es una pieza aparte, de
  * cristal y con la silueta ya hecha, que crece desde el botón, y la hoja aparece dentro sin moverse.
+ * El cristal no desenfoca lo de detrás: habría que recalcularlo en cada fotograma, y daba tirones.
+ * Primero se dibuja todo, quieto, y el movimiento empieza después: así no se come los primeros fotogramas.
  */
 const DROP_IN_MS = 460, DROP_MS = 340;
 const DROP_FRAMES = 24;
+const DROP_READY_MS = 34; // lo que se espera a que esté dibujado: dos fotogramas
 
 const ramp = (v, a, b) => Math.min(1, Math.max(0, (v - a) / (b - a)));
 const mix = (a, b, s) => a + (b - a) * s;
@@ -127,8 +130,7 @@ function dropRun(backdrop, btn, closing, delay = 0, from = 0) {
   drop.className = 'drop-glass';
   drop.style.cssText = `left:${x - w / 2}px;top:${y + r - h}px;width:${w}px;height:${h}px`;
   // Solo medidas: aquí no entra ningún dato
-  drop.innerHTML = `<i style="height:${(w / 2 + (h - w / 2) * 0.62).toFixed(0)}px;border-radius:50%/${(w / 2).toFixed(0)}px ${(w / 2).toFixed(0)}px ${((h - w / 2) * 0.62).toFixed(0)}px ${((h - w / 2) * 0.62).toFixed(0)}px"></i>`
-    + `<svg viewBox="0 0 ${w} ${h}"><path class="glass" d="${line}"/><path class="edge" d="${line}"/></svg>`;
+  drop.innerHTML = `<svg viewBox="0 0 ${w} ${h}"><path class="glass" d="${line}"/><path class="edge" d="${line}"/></svg>`;
   frame.append(drop);
   backdrop.querySelectorAll('.drop-frame').forEach((f) => f.remove());
   sheet.before(frame);
@@ -150,6 +152,8 @@ function dropRun(backdrop, btn, closing, delay = 0, from = 0) {
     backdrop.animate([{ opacity: closing ? 1 : 0 }, { opacity: closing ? 0 : 1 }], { ...time, easing: 'ease-out', pseudoElement: '::before' }),
   ];
   if (from) anims.forEach((a) => { a.currentTime = delay + from * time.duration; });
+  anims.forEach((a) => a.pause());
+  requestAnimationFrame(() => requestAnimationFrame(() => anims.forEach((a) => { if (a.playState === 'paused') a.play(); }))); // si ya se ha cancelado, nada
   if (closing) return;
   backdrop.dropAnims = anims;
   anims[0].onfinish = () => dropDone(backdrop); // ya está la hoja: fuera la gota y todo lo que ocupa
@@ -164,6 +168,7 @@ function dropDone(backdrop) {
 function dropOpen(backdrop, btn) {
   if (!motionOk() || roomy.matches) return; // en una ventana centrada no hay gota: aparece en su sitio
   backdrop.classList.add('drop', 'dropping');
+  backdrop.querySelectorAll('.hero-art span').forEach((s) => s.classList.add('still')); // el dibujo ya está puesto: no entra a la vez que la gota
   dropRun(backdrop, btn, false);
 }
 /** Cuánto le faltaba por abrirse a la hoja, de 0 (abierta del todo) a 1. */
@@ -175,7 +180,7 @@ function dropLeft(backdrop) {
 function dropBack(ghost, btn, delay, from) {
   if (!ghost) return;
   dropRun(ghost, btn, true, delay, from);
-  plop(btn, delay + (1 - from) * DROP_MS - 40);
+  plop(btn, DROP_READY_MS + delay + (1 - from) * DROP_MS - 40);
 }
 /** Con una hoja abierta encima, el fondo se queda quieto. */
 function restDeco() {
